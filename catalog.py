@@ -335,8 +335,8 @@ BUILTIN_SCREENS = [
     _screen("sky-sun", "Sun arc", "full", [_slot("sun_arc", AMBER)],
             "sky", "Sunrise · sunset", "Offline"),
     _screen("weather-now", "Right now", "full", [
-        _slot("temp", INK, which="now", accent=MUTED)],
-        "weather", "Temp · high · low", "Open-Meteo"),
+        _slot("temp", INK, which="now")],
+        "weather", "Temp · conditions · high · low", "Open-Meteo"),
     _screen("weather-hourly", "Next 12 hours", "full", [
         _slot("hourly_graph", AMBER, accent="#FF5A36")],
         "weather", "Temperature curve", "Open-Meteo"),
