@@ -294,6 +294,41 @@ class MusicTests(unittest.TestCase):
                 self.assertEqual(result["state"], "error" if limited else "ready")
                 self.assertEqual(self.request.call_count - before, 0 if limited else 1)
 
+    def test_active_provider_refreshes_every_five_seconds_but_keeps_error_backoff(self):
+        from settings import Settings
+        from providers import Providers
+        from test_providers import InlineExecutor
+
+        self.connect()
+        provider = Providers(Settings(), state_dir=self.root, executor=InlineExecutor(),
+                             now_fn=lambda: self.now, monotonic_fn=lambda: self.now)
+        self.addCleanup(provider.close)
+        provider.update({"music"})
+        self.now += 4
+        provider.update({"music"})
+        self.assertEqual(self.request.call_count, 1)
+        self.now += 1
+        self.request.return_value = history(name="Next track")
+        provider.update({"music"})
+        self.assertEqual(self.request.call_count, 2)
+        self.assertEqual(provider.snapshot()["music"]["track"]["title"], "Next track")
+
+        self.now += 5
+        provider.update(set())
+        self.assertEqual(self.request.call_count, 2)
+        self.request.side_effect = music._HTTPStatus(401)
+        provider.update({"music"})
+        self.assertEqual(self.request.call_count, 5)
+        self.now += 5
+        provider.update({"music"})
+        self.assertEqual(self.request.call_count, 5)
+        self.now += 20
+        provider.update({"music"})
+        self.assertEqual(self.request.call_count, 5)
+        self.now += 5
+        provider.update({"music"})
+        self.assertEqual(self.request.call_count, 8)
+
     def test_first_connection_developer_rejection_is_not_account_expiry(self):
         self.configure()
         self.request.side_effect = music._HTTPStatus(401)

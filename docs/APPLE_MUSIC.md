@@ -67,7 +67,7 @@ adding `no-referrer` or `noreferrer` to the Apple popup can break its return pat
 
 Apple's [recently played tracks API](https://developer.apple.com/documentation/applemusicapi/get-v1-me-recent-played-tracks)
 does not provide an account-wide live playback session. The Pi checks at most once
-every 30 seconds while the player needs a music screen. Apple can delay history
+every five seconds while the player needs a music screen. Apple can delay history
 updates independently. **Test connection** requests a fresh check but respects
 rate-limit backoff. [Tuneshine describes the same limitation](https://links.tuneshine.rocks/help#apple-music).
 
@@ -85,7 +85,7 @@ rate-limit backoff. [Tuneshine describes the same limitation](https://links.tune
   three attempts sharing an eight-second request budget; no further request starts
   if the budget has elapsed. DNS resolution and socket operations can still extend
   actual elapsed time, so this is not a hard end-to-end deadline.
-- A successful recovery clears the error and returns to normal 30-second polling.
+- A successful recovery clears the error and returns to normal five-second polling.
   If all attempts fail with 401, backoff is 30, 60, then at most 120 seconds, rather
   than up to sixteen minutes. Upgrading also releases an older long 401 wait on
   the first poll, while keeping rate-limit deadlines. HTTP 403 is not retried;
