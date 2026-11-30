@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fromPeer, pairingKey, authorizeToken, musicRequest, appleMusicURL, configureMusicKit } from './web/music-auth.js';
+import { fromPeer, pairingKey, authorizeToken, musicRequest, appleMusicURL, configureMusicKit, musicFailureMessage, musicPolicyFailure } from './web/music-auth.js';
 
 test('messages must come from the known window on the exact origin', () => {
   const peer = {};
@@ -118,6 +118,122 @@ test('connection status omits absent rows before native DOM string conversion', 
     for (const [name, original] of originals) {
       if (original) Object.defineProperty(globalThis, name, original);
       else delete globalThis[name];
+    }
+  }
+});
+
+
+test('Apple authorization failures keep only known reason codes, never SDK credentials', async () => {
+  for (const field of ['name', 'reason', 'code']) {
+    try {
+      await authorizeToken({ authorize: async () => { throw {
+        [field]: 'AUTHORIZATION_ERROR', message: 'secret-user-token', details: 'secret-developer-token',
+      }; } });
+      assert.fail('authorization should fail');
+    } catch (error) {
+      assert.equal(error.code, 'APPLE_AUTHORIZATION_ERROR');
+      assert.match(musicFailureMessage('apple', error), /Apple.*authorization/i);
+      assert.doesNotMatch(JSON.stringify(error) + musicFailureMessage('apple', error), /secret/);
+    }
+  }
+  await assert.rejects(authorizeToken({ authorize: async () => { throw { name: 'secret-user-token' }; } }),
+    error => error.code === 'APPLE_AUTHORIZATION_FAILED' && !JSON.stringify(error).includes('secret'));
+});
+
+test('Pi transport failures distinguish expired pairing from Apple consent failure', async () => {
+  try {
+    await musicRequest('a'.repeat(64), { action: 'authorize', user_token: 'secret' },
+      async () => ({ ok: false, status: 401, json: async () => ({ error: 'secret' }) }));
+    assert.fail('request should fail');
+  } catch (error) {
+    assert.equal(error.code, 'PI_HTTP_401');
+    assert.match(musicFailureMessage('pi-request', error), /pair/i);
+    assert.doesNotMatch(musicFailureMessage('pi-request', error), /subscription|secret/i);
+  }
+  assert.match(musicFailureMessage('pi-request', new Error('secret')), /Pi/);
+  assert.match(musicFailureMessage('pi-verify', null, { state: 'reconnect' }), /verify/i);
+  assert.doesNotMatch(musicFailureMessage('pi-verify', null, { error: 'secret' }), /secret/);
+});
+
+test('browser policy diagnostics omit URLs and ignore report-only or unrelated violations', () => {
+  const event = { disposition: 'enforce', effectiveDirective: 'connect-src',
+    blockedURI: 'https://api.music.apple.com/v1/me/storefront?token=secret' };
+  const failure = musicPolicyFailure(event);
+  assert.equal(failure.code, 'APPLE_CONNECT_BLOCKED');
+  assert.match(musicFailureMessage('apple', failure), /browser.*block/i);
+  assert.doesNotMatch(JSON.stringify(failure), /secret|storefront/);
+  assert.equal(musicPolicyFailure({ ...event, disposition: 'report' }), null);
+  assert.equal(musicPolicyFailure({ ...event, effectiveDirective: 'style-src-elem' }), null);
+  for (const url of ['https://api.music.apple.com.evil.test/secret', 'https://evil.test/secret', 'data:secret']) {
+    assert.equal(musicPolicyFailure({ ...event, blockedURI: url }), null);
+  }
+});
+
+test('connection page distinguishes an Apple rejection from a Pi rejection after approval', async () => {
+  for (const [scenario, expected] of [
+    ['apple', /\[APPLE_AUTHORIZATION_ERROR\]/], ['pi', /\[PI_HTTP_401\]/],
+  ]) {
+    class Control extends EventTarget {
+      hidden = true;
+      disabled = true;
+      textContent = '';
+      classList = { toggle() {} };
+    }
+    const controls = new Map();
+    const document = new EventTarget();
+    document.getElementById = id => {
+      if (!controls.has(id)) controls.set(id, new Control());
+      return controls.get(id);
+    };
+    const window = new EventTarget();
+    const origin = 'https://matrix.example';
+    const peer = { postMessage() {} };
+    window.opener = peer;
+    const sdk = {
+      _createPlayerControllerOptions: () => ({ storekit: { persist: 'none' } }),
+      authorize() {
+        if (scenario === 'apple') return Promise.reject({ name: 'AUTHORIZATION_ERROR', message: 'secret' });
+        return Promise.resolve('secret-user-token');
+      },
+    };
+    window.MusicKit = { configure: async () => {}, getInstance: () => sdk };
+    const actions = [];
+    const globals = {
+      document, window, location: { origin },
+      fetch: async (_url, init) => {
+        const { action } = JSON.parse(init.body);
+        actions.push(action);
+        return action === 'developer_token'
+          ? { ok: true, json: async () => ({ developer_token: 'secret-developer-token' }) }
+          : { ok: false, status: 401 };
+      },
+    };
+    const originals = Object.entries(globals).map(([name, value]) => {
+      const original = Object.getOwnPropertyDescriptor(globalThis, name);
+      Object.defineProperty(globalThis, name, { value, configurable: true });
+      return [name, original];
+    });
+    try {
+      await import(`./web/music-connect.js?flow-test=${scenario}`);
+      const event = new Event('message');
+      Object.assign(event, { source: peer, origin, data: { type: 'desk-matrix-music-pair', key: 'a'.repeat(64) } });
+      window.dispatchEvent(event);
+      await new Promise(resolve => setImmediate(resolve));
+      const button = document.getElementById('music-authorize');
+      assert.equal(button.disabled, false);
+      button.dispatchEvent(new Event('click'));
+      await new Promise(resolve => setImmediate(resolve));
+      const status = document.getElementById('music-auth-status').textContent;
+      assert.match(status, expected);
+      assert.doesNotMatch(status, /secret/);
+      assert.equal(document.getElementById('music-auth-retry').hidden, false);
+      assert.deepEqual(actions, scenario === 'apple' ? ['developer_token'] : ['developer_token', 'authorize']);
+    } finally {
+      window.dispatchEvent(new Event('pagehide'));
+      for (const [name, original] of originals) {
+        if (original) Object.defineProperty(globalThis, name, original);
+        else delete globalThis[name];
+      }
     }
   }
 });

@@ -33,6 +33,34 @@ The Pi verifies the account token before accepting it. Polling then runs without
 an open browser. Actual consent and token provisioning on the owner's HTTPS origin
 still need to be verified during first connection; offline tests cannot prove that.
 
+## If account connection fails
+
+The connection page reports the step that failed with a safe code in brackets.
+It does not print Apple’s raw SDK errors, request URLs, private keys, or tokens.
+
+- `APPLE_AUTHORIZATION_ERROR` / `APPLE_AUTHORIZATION_FAILED`: Apple’s sign-in
+  flow did not return a usable account authorization. Retry in Safari on a Mac
+  to compare with iPhone Safari. Confirm that the key is associated with a
+  **Media ID with MusicKit enabled**; successful catalog requests alone do not
+  establish that user authorization works. Apple has also received reports of
+  [authorization failures after Allow](https://developer.apple.com/forums/thread/837028).
+  That report does not by itself establish the cause on this device.
+- `APPLE_*_BLOCKED`: this page received an enforced browser Content Security
+  Policy violation for an Apple request during the failed step. Report the code;
+  do not disable browser security protections or paste full authorization URLs.
+- `PI_HTTP_401`: the settings browser needs pairing again. Close the connection
+  tab, pair the main settings page, then retry.
+- `PI_HTTP_403`: reopen settings at the Pi’s paired HTTPS address.
+- `PI_ACCOUNT_REJECTED`: Apple returned authorization, but the Pi could not verify
+  it against the history API. Check the subscription and MusicKit setup.
+- `PI_HISTORY_CHECK_FAILED` / `PI_REQUEST_FAILED` / other `PI_HTTP_*`: Apple
+  authorization and the Pi’s request/verification are separate steps. Check the
+  main Music settings status and whether the Pi is reachable before reconnecting.
+
+The setup page must keep an origin-bearing referrer for Apple’s consent window.
+The deployed `strict-origin-when-cross-origin` header supplies that for HTTPS;
+adding `no-referrer` or `noreferrer` to the Apple popup can break its return path.
+
 ## History, not live playback
 
 Apple's [recently played tracks API](https://developer.apple.com/documentation/applemusicapi/get-v1-me-recent-played-tracks)
