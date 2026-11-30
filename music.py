@@ -16,11 +16,17 @@ import shutil
 import tempfile
 import time
 import unicodedata
+import sys
+import uuid
+from email.utils import parsedate_to_datetime
+
+import music_diagnostics
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 HISTORY_URL = "https://api.music.apple.com/v1/me/recent/played/tracks?types=songs,library-songs&limit=1"
+DEVELOPER_TEST_URL = "https://api.music.apple.com/v1/test"
 POLL_INTERVAL = 5
 # Failed requests must not retry faster just because healthy polling is faster.
 ERROR_RETRY_BASE = 30
@@ -81,13 +87,34 @@ class _RejectRedirects(HTTPRedirectHandler):
     http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
 
-def _request(url, *, limit, headers=None, timeout=TIMEOUT):
-    if url != HISTORY_URL and not _artwork_url_allowed(url):
+def _response_info(headers, status=None):
+    result = {}
+    if type(status) is int and 100 <= status <= 599:
+        result["status"] = status
+    request_id = headers.get("X-Apple-Request-UUID")
+    if isinstance(request_id, str) and re.fullmatch(r"[0-9a-fA-F-]{36}", request_id):
+        try:
+            result["apple_request_id"] = str(uuid.UUID(request_id))
+        except ValueError:
+            pass
+    try:
+        date = parsedate_to_datetime(headers.get("Date", ""))
+        if date.tzinfo is not None:
+            result["server_clock_delta_s"] = round(time.time() - date.timestamp(), 2)
+    except (TypeError, ValueError, OverflowError):
+        pass
+    return result
+
+
+def _request(url, *, limit, headers=None, timeout=TIMEOUT, response_info=None):
+    if url not in (HISTORY_URL, DEVELOPER_TEST_URL) and not _artwork_url_allowed(url):
         raise _InvalidResponse()
     opener = build_opener(ProxyHandler({}), _RejectRedirects())
     deadline = time.monotonic() + timeout
     try:
         with opener.open(Request(url, headers=headers or {}), timeout=timeout) as response:
+            if response_info is not None:
+                response_info.update(_response_info(response.headers, getattr(response, "status", None)))
             size = response.headers.get("Content-Length")
             if size and int(size) > limit:
                 raise _InvalidResponse()
@@ -102,6 +129,8 @@ def _request(url, *, limit, headers=None, timeout=TIMEOUT):
             raise _InvalidResponse()
     except HTTPError as exc:
         with exc:
+            if response_info is not None:
+                response_info.update(_response_info(exc.headers, exc.code))
             raise _HTTPStatus(exc.code, exc.headers.get("Retry-After")) from None
 
 
@@ -297,6 +326,8 @@ class Store:
         self.directory = Path(root) / "music"
         self.account_path = self.directory / "account.json"
         self.artwork_path = self.directory / "artwork"
+        self.log = music_diagnostics.Log(self.directory)
+        self.log_settings = self.directory / "diagnostics-settings.json"
 
     @contextmanager
     def _lock(self):
@@ -346,12 +377,14 @@ class Store:
             account = _load_json(self.account_path)
             if not account.get("config") or account.get("rate_until", 0) > time.time():
                 return _status(account)
-            return self._check(account, user_token, connecting=True)
+            return self._check(account, user_token, connecting=True, source="connect")
 
     def disconnect(self):
         with self._lock():
             self.account_path.unlink(missing_ok=True)
             self._clear_artwork()
+            self.log.clear()
+            self.log_settings.unlink(missing_ok=True)
             return _status({})
 
     def poll(self, force=False):
@@ -367,9 +400,9 @@ class Store:
             if (not token or account.get("rate_until", 0) > now
                     or (not force and next_check > now)):
                 return _status(account)
-            return self._check(account, token, connecting=False)
+            return self._check(account, token, connecting=False, source="manual" if force else "automatic")
 
-    def _history_request(self, headers):
+    def _history_request(self, headers, *, attempts=None, url=HISTORY_URL):
         # Apple has intermittently rejected valid credentials, then accepted the
         # identical request. Retry only that 401 case, within one shared budget.
         deadline = time.monotonic() + TIMEOUT
@@ -380,19 +413,38 @@ class Store:
                 if last_error is not None:
                     raise last_error
                 raise TimeoutError()
+            started = time.perf_counter()
+            info = {}
+            detail = {}
+            delay = 0
             try:
-                return _request(HISTORY_URL, limit=HISTORY_LIMIT, headers=headers,
-                                timeout=min(TIMEOUT, remaining))
+                body = _request(url, limit=HISTORY_LIMIT, headers=headers,
+                                timeout=min(TIMEOUT, remaining), response_info=info)
+                detail["status"] = info.get("status", 200)
+                return body
             except _HTTPStatus as exc:
+                detail.update(status=exc.code, error="http")
                 if exc.code != 401 or attempt == len(AUTH_RETRY_DELAYS):
                     raise
                 last_error = exc
                 delay = AUTH_RETRY_DELAYS[attempt]
                 if time.monotonic() + delay >= deadline:
                     raise
-                time.sleep(delay)
+            except (OSError, HTTPException, _InvalidResponse) as exc:
+                detail["error"] = ("timeout" if isinstance(exc, TimeoutError) else
+                                   "invalid_response" if isinstance(exc, _InvalidResponse) else "network")
+                raise
+            finally:
+                if attempts is not None:
+                    attempts.append(dict(info, **detail,
+                                         duration_ms=round((time.perf_counter() - started) * 1000)))
+            time.sleep(delay)
 
-    def _check(self, account, token, *, connecting):
+    def _check(self, account, token, *, connecting, source="automatic"):
+        started = time.perf_counter()
+        attempts = []
+        developer_token = ""
+        diagnostic_error = None
         replacing = connecting and token != account.get("user_token")
         try:
             developer_token = _sign(account["config"])
@@ -400,13 +452,16 @@ class Store:
                 "Authorization": f"Bearer {developer_token}",
                 "Music-User-Token": token,
                 "Accept": "application/json",
-            })
+            }, attempts=attempts)
             pem = account["config"]["private_key"]
             secrets = (token, developer_token, pem, *pem.splitlines())
             track, art_url = _parse_track(body, secrets)
         except _HTTPStatus as exc:
             self._failed(account, exc, replacing=replacing)
-        except (OSError, HTTPException, _InvalidResponse, ImportError, KeyError, ValueError):
+        except (OSError, HTTPException, _InvalidResponse, ImportError, KeyError, ValueError) as exc:
+            diagnostic_error = ("signing" if not developer_token else
+                                "timeout" if isinstance(exc, TimeoutError) else
+                                "network" if isinstance(exc, (OSError, HTTPException)) else "invalid_response")
             self._failed(account)
         else:
             checked = time.time()
@@ -426,7 +481,86 @@ class Store:
                 next_check=max(checked + POLL_INTERVAL, time.time()), failures=0, rate_until=0,
             )
         _save_json(self.account_path, account)
+        self._record(account, source, attempts, developer_token, started, diagnostic_error)
         return _status(account)
+
+    def _record(self, account, source, attempts, developer_token, started, error=None, *, success=None):
+        if not self._logging_enabled():
+            return
+        record = {
+            "id": uuid.uuid4().hex, "at": datetime.now(timezone.utc).isoformat(),
+            "source": source, "result": "success" if (success if success is not None else
+                account.get("state") in ("ready", "empty") and not account.get("error")) else "failed",
+            "attempts": attempts, "duration_ms": round((time.perf_counter() - started) * 1000),
+            "retry_in_s": max(0, round(max(account.get("next_check", 0), account.get("rate_until", 0)) - time.time())),
+            "python_version": ".".join(map(str, sys.version_info[:3])),
+            "runtime": "venv" if sys.prefix != sys.base_prefix else "system", "error": error,
+        }
+        if developer_token:
+            record["token_fingerprint"] = hashlib.sha256(developer_token.encode()).hexdigest()[:12]
+            try:
+                payload = developer_token.split(".")[1]
+                claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+                record.update(token_age_s=round(time.time() - claims["iat"]),
+                              token_lifetime_s=claims["exp"] - claims["iat"])
+            except (ValueError, KeyError, IndexError, TypeError):
+                pass
+        if account.get("config"):
+            record["credential_fingerprint"] = hashlib.sha256(json.dumps(account["config"], sort_keys=True).encode()).hexdigest()[:12]
+        self.log.append(record)
+
+    def _logging_enabled(self):
+        return _load_json(self.log_settings).get("enabled", True) is not False
+
+    def diagnostics(self):
+        account = _load_json(self.account_path)
+        now = time.time()
+        due = max(account.get("next_check", 0), account.get("rate_until", 0))
+        return {"enabled": self._logging_enabled(), "poll_interval_s": POLL_INTERVAL,
+                "configured": bool(account.get("config")),
+                "state": _status(account)["state"], "connected": bool(account.get("user_token")),
+                "retry_in_s": max(0, round(due - now)),
+                "waiting_for": "rate_limit" if account.get("rate_until", 0) > now else
+                               "error_backoff" if account.get("error") and due > now else "normal_poll",
+                "records": self.log.records()}
+
+    def set_logging(self, enabled):
+        if type(enabled) is not bool:
+            raise ValueError("Choose whether to record requests.")
+        with self._lock():
+            _save_json(self.log_settings, {"enabled": enabled})
+        return self.diagnostics()
+
+    def clear_log(self):
+        with self._lock():
+            self.log.clear()
+        return self.diagnostics()
+
+    def probe_developer(self):
+        with self._lock():
+            account = _load_json(self.account_path)
+            if not account.get("config"):
+                raise ValueError("Set up developer credentials first.")
+            if account.get("rate_until", 0) > time.time():
+                return dict(self.diagnostics(), probe={"ok": False, "status": 429, "error": "rate_limit_wait"})
+            attempts = []
+            token = ""
+            started = time.perf_counter()
+            ok, status, error = False, None, None
+            try:
+                token = _sign(account["config"])
+                self._history_request({"Authorization": "Bearer " + token, "Accept": "application/json"},
+                                      attempts=attempts, url=DEVELOPER_TEST_URL)
+                ok, status = True, 200
+            except _HTTPStatus as exc:
+                status, error = exc.code, "http"
+                if exc.code == 429:
+                    self._failed(account, exc)
+                    _save_json(self.account_path, account)
+            except (OSError, HTTPException, _InvalidResponse, ImportError, KeyError, ValueError):
+                error = "network" if token else "signing"
+            self._record(account, "developer_test", attempts, token, started, error, success=ok)
+        return dict(self.diagnostics(), probe={"ok": ok, "status": status, "error": error})
 
     def _failed(self, account, exc=None, *, replacing=False):
         now = time.time()

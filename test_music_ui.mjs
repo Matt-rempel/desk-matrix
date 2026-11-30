@@ -247,3 +247,23 @@ test('developer rejection during Pi verification does not ask to reconnect the s
   assert.match(message, /\[PI_DEVELOPER_REJECTED\]/);
   assert.doesNotMatch(message, /secret|expired/i);
 });
+
+
+test('diagnostics distinguish recovered retries from failed and manual checks', async () => {
+  const { diagnosticResult, diagnosticSummary } = await import('./web/view-music-diagnostics.js');
+  const recovered = { source: 'automatic', result: 'success', attempts: [{ status: 401 }, { status: 200 }] };
+  const failed = { source: 'automatic', result: 'failed', attempts: [{ status: 401 }] };
+  assert.equal(diagnosticResult(recovered), 'Recovered');
+  assert.equal(diagnosticResult(failed), 'HTTP 401');
+  assert.equal(diagnosticResult({ result: 'failed', attempts: [{ error: 'timeout' }] }), 'Timed out');
+  assert.equal(diagnosticResult({ result: 'success', attempts: [{ status: 200 }] }), 'OK');
+  assert.equal(diagnosticSummary({ records: [recovered, failed] }), '2 recent checks · 1 successful · 1 failed');
+});
+
+
+test('diagnostics do not describe a failed response body as a healthy HTTP result', async () => {
+  const { diagnosticResult } = await import('./web/view-music-diagnostics.js');
+  assert.equal(diagnosticResult({ result: 'failed', error: 'invalid_response', attempts: [{ status: 200 }] }), 'Invalid response');
+  assert.equal(diagnosticResult({ result: 'failed', attempts: [{ status: 200, error: 'timeout' }] }), 'Timed out');
+  assert.equal(diagnosticResult({ result: 'failed', error: 'signing', attempts: [] }), 'Signing failed');
+});
