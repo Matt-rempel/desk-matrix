@@ -22,6 +22,8 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 HISTORY_URL = "https://api.music.apple.com/v1/me/recent/played/tracks?types=songs,library-songs&limit=1"
 POLL_INTERVAL = 30
+AUTH_RETRY_DELAYS = (0.5, 1.5)
+AUTH_RETRY_MAX = 120
 TIMEOUT = 8
 HISTORY_LIMIT = 256 * 1024
 ARTWORK_LIMIT = 2 * 1024 * 1024
@@ -77,13 +79,13 @@ class _RejectRedirects(HTTPRedirectHandler):
     http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
 
-def _request(url, *, limit, headers=None):
+def _request(url, *, limit, headers=None, timeout=TIMEOUT):
     if url != HISTORY_URL and not _artwork_url_allowed(url):
         raise _InvalidResponse()
     opener = build_opener(ProxyHandler({}), _RejectRedirects())
-    deadline = time.monotonic() + TIMEOUT
+    deadline = time.monotonic() + timeout
     try:
-        with opener.open(Request(url, headers=headers or {}), timeout=TIMEOUT) as response:
+        with opener.open(Request(url, headers=headers or {}), timeout=timeout) as response:
             size = response.headers.get("Content-Length")
             if size and int(size) > limit:
                 raise _InvalidResponse()
@@ -355,16 +357,44 @@ class Store:
             account = _load_json(self.account_path)
             now = time.time()
             token = account.get("user_token")
+            next_check = account.get("next_check", 0)
+            # Older versions persisted up to sixteen minutes of 401 backoff.
+            # Let the first upgraded poll recover without inheriting that wait.
+            if account.get("last_error_http_status") == 401 and next_check > now + AUTH_RETRY_MAX:
+                next_check = now
             if (not token or account.get("rate_until", 0) > now
-                    or (not force and account.get("next_check", 0) > now)):
+                    or (not force and next_check > now)):
                 return _status(account)
             return self._check(account, token, connecting=False)
+
+    def _history_request(self, headers):
+        # Apple has intermittently rejected valid credentials, then accepted the
+        # identical request. Retry only that 401 case, within one shared budget.
+        deadline = time.monotonic() + TIMEOUT
+        last_error = None
+        for attempt in range(len(AUTH_RETRY_DELAYS) + 1):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                if last_error is not None:
+                    raise last_error
+                raise TimeoutError()
+            try:
+                return _request(HISTORY_URL, limit=HISTORY_LIMIT, headers=headers,
+                                timeout=min(TIMEOUT, remaining))
+            except _HTTPStatus as exc:
+                if exc.code != 401 or attempt == len(AUTH_RETRY_DELAYS):
+                    raise
+                last_error = exc
+                delay = AUTH_RETRY_DELAYS[attempt]
+                if time.monotonic() + delay >= deadline:
+                    raise
+                time.sleep(delay)
 
     def _check(self, account, token, *, connecting):
         replacing = connecting and token != account.get("user_token")
         try:
             developer_token = _sign(account["config"])
-            body = _request(HISTORY_URL, limit=HISTORY_LIMIT, headers={
+            body = self._history_request({
                 "Authorization": f"Bearer {developer_token}",
                 "Music-User-Token": token,
                 "Accept": "application/json",
@@ -414,7 +444,10 @@ class Store:
             message = "Apple Music is rate limiting requests. Try again later."
         else:
             failures = min(account.get("failures", 0) + 1, 6)
-            account.update(failures=failures, next_check=now + POLL_INTERVAL * 2 ** (failures - 1))
+            delay = POLL_INTERVAL * 2 ** (failures - 1)
+            if exc and exc.code == 401:
+                delay = min(delay, AUTH_RETRY_MAX)
+            account.update(failures=failures, next_check=now + delay)
             message = "Apple Music could not be reached or returned an invalid response."
             if exc and exc.code == 401:
                 message = "Apple rejected the developer credentials (HTTP 401). "

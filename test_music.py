@@ -109,6 +109,7 @@ class MusicTests(unittest.TestCase):
         self.token = "test-user-token"
         self.now = 1700000000
         self.start_patch("music.time.time", lambda: self.now)
+        self.sleep = self.start_patch("music.time.sleep")
         self.request = self.start_patch("music._request")
         self.request.return_value = history(name="Été", artistName="Artist", durationInMillis=1500)
 
@@ -197,6 +198,101 @@ class MusicTests(unittest.TestCase):
         self.assertIsNone(recovered["error"])
         self.assertIsNone(recovered["last_error_http_status"])
         self.assertEqual(self.request.call_args.kwargs["headers"]["Music-User-Token"], self.token)
+
+    def test_transient_401_recovers_inside_one_poll_without_new_consent(self):
+        self.connect()
+        self.now += 30
+        before = self.request.call_count
+        self.request.side_effect = [music._HTTPStatus(401), music._HTTPStatus(401), history(name="Recovered")]
+        result = self.store.poll()
+        self.assertEqual(result["state"], "ready")
+        self.assertEqual(result["track"]["title"], "Recovered")
+        self.assertIsNone(result["last_error_http_status"])
+        self.assertEqual(self.request.call_count - before, 3)
+        calls = self.request.call_args_list[-3:]
+        self.assertTrue(all(c.kwargs["headers"] == calls[0].kwargs["headers"] for c in calls))
+        self.assertEqual([c.args[0] for c in self.sleep.call_args_list], [0.5, 1.5])
+        for call in calls:
+            self.assertGreater(call.kwargs["timeout"], 0)
+            self.assertLessEqual(call.kwargs["timeout"], 8)
+
+    def test_persistent_401_stops_after_three_attempts_and_keeps_account(self):
+        first = self.connect()
+        self.now += 30
+        before = self.request.call_count
+        self.request.side_effect = music._HTTPStatus(401)
+        failed = self.store.poll()
+        self.assertEqual(self.request.call_count - before, 3)
+        self.assertEqual(failed["state"], "error")
+        self.assertTrue(failed["connected"])
+        self.assertEqual(failed["track"], first["track"])
+        self.assertEqual(failed["last_error_http_status"], 401)
+        attempts = self.request.call_count
+        self.assertEqual(self.store.poll(), failed)
+        self.assertEqual(self.request.call_count, attempts)
+        for _ in range(6):
+            self.now += 120
+            self.store.poll(force=True)
+        saved = json.loads(self.store.account_path.read_text())
+        self.assertLessEqual(saved["next_check"] - self.now, 120)
+
+    def test_auth_retry_respects_request_budget(self):
+        self.configure()
+        self.request.side_effect = music._HTTPStatus(401)
+        # The first response used almost all of the shared eight-second budget.
+        with patch("music.time.monotonic", side_effect=[100.0, 100.0, 107.9]):
+            failed = self.store.connect(self.token)
+        self.assertEqual(failed["last_error_http_status"], 401)
+        self.assertEqual(self.request.call_count, 1)
+        self.sleep.assert_not_called()
+
+    def test_delayed_worker_does_not_start_request_after_budget(self):
+        self.configure()
+        self.request.side_effect = music._HTTPStatus(401)
+        clock = iter([100.0, 100.0, 100.1, 109.0])
+        with patch("music.time.monotonic", side_effect=lambda: next(clock, 109.0)):
+            result = self.store.connect(self.token)
+        self.assertEqual(result["last_error_http_status"], 401)
+        self.assertEqual(self.request.call_count, 1)
+
+    def test_account_denial_is_not_retried(self):
+        self.connect()
+        self.now += 30
+        before = self.request.call_count
+        self.request.side_effect = music._HTTPStatus(403)
+        result = self.store.poll()
+        self.assertEqual(self.request.call_count - before, 1)
+        self.assertEqual(result["state"], "reconnect")
+        self.assertFalse(result["connected"])
+        self.sleep.assert_not_called()
+
+    def test_rate_limit_during_auth_retry_stops_and_honors_deadline(self):
+        self.connect()
+        self.now += 30
+        before = self.request.call_count
+        self.request.side_effect = [music._HTTPStatus(401), music._HTTPStatus(429, "3600")]
+        result = self.store.poll()
+        self.assertEqual(result["last_error_http_status"], 429)
+        self.assertEqual(self.request.call_count - before, 2)
+        self.request.side_effect = None
+        self.now += 120
+        self.assertEqual(self.store.poll(force=True), result)
+        self.assertEqual(self.request.call_count - before, 2)
+
+    def test_upgrade_retries_old_long_auth_backoff_but_keeps_rate_limit(self):
+        self.connect()
+        original = json.loads(self.store.account_path.read_text())
+        for limited in (False, True):
+            with self.subTest(rate_limited=limited):
+                saved = dict(original, state="error", last_error_http_status=401,
+                             next_check=self.now + 960, failures=6,
+                             rate_until=self.now + 3600 if limited else 0)
+                with self.store._lock():
+                    music._save_json(self.store.account_path, saved)
+                before = self.request.call_count
+                result = music.Store(self.root).poll()
+                self.assertEqual(result["state"], "error" if limited else "ready")
+                self.assertEqual(self.request.call_count - before, 0 if limited else 1)
 
     def test_first_connection_developer_rejection_is_not_account_expiry(self):
         self.configure()

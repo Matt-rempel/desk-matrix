@@ -80,8 +80,19 @@ rate-limit backoff. [Tuneshine describes the same limitation](https://links.tune
 - Account authorization rejected with HTTP 403 clears track data and requires
   reconnect. The message reports a rejection; it does not establish expiration.
 - HTTP 401 indicates a developer-token authentication problem. It keeps an already
-  connected account, artwork and track, displays a specific error, and retries with
-  the normal backoff. Each history request signs a fresh one-hour developer token;
+  connected account, artwork and track. A failed history check retries the same
+  signed credentials after 0.5 seconds and, if needed, 1.5 seconds. This is at most
+  three attempts sharing an eight-second request budget; no further request starts
+  if the budget has elapsed. DNS resolution and socket operations can still extend
+  actual elapsed time, so this is not a hard end-to-end deadline.
+- A successful recovery clears the error and returns to normal 30-second polling.
+  If all attempts fail with 401, backoff is 30, 60, then at most 120 seconds, rather
+  than up to sixteen minutes. Upgrading also releases an older long 401 wait on
+  the first poll, while keeping rate-limit deadlines. HTTP 403 is not retried;
+  HTTP 429 is not retried and
+  Retry-After takes precedence, including when returned during recovery. Other
+  failure backoff is unchanged.
+- Each history check signs a fresh one-hour developer token;
   that token lifetime does not require hourly account sign-in. See
   [Apple’s response-code definitions](https://developer.apple.com/documentation/applemusicapi/handling-requests-and-responses).
 - Status includes `last_error_http_status` (a numeric status or null), cleared after
