@@ -1,4 +1,4 @@
-import { authorizeToken, configureMusicKit, fromPeer, musicRequest, pairingKey } from './music-auth.js';
+import { authorizeToken, configureMusicKit, fromPeer, musicRequest, pairingKey, musicFailureMessage, musicPolicyFailure } from './music-auth.js';
 
 const SDK_URL = 'https://js-cdn.music.apple.com/musickit/v3/musickit.js';
 const LOAD_MS = 15000;
@@ -15,6 +15,11 @@ let key = '';
 let music = null;
 let closed = false;
 let pairingTimer;
+let policyFailure = null;
+function policyViolation(event) {
+  policyFailure = musicPolicyFailure(event) || policyFailure;
+}
+document.addEventListener('securitypolicyviolation', policyViolation);
 const activity = new AbortController();
 
 function show(text, isError = false) {
@@ -71,6 +76,7 @@ function withDeadline(work, signal) {
 async function prepare() {
   let developerToken = '';
   retry.hidden = true;
+  policyFailure = null;
   authorize.disabled = true;
   show('Loading Apple Music…');
   const controller = new AbortController();
@@ -92,9 +98,9 @@ async function prepare() {
     } else {
       readyToAuthorize();
     }
-  } catch {
+  } catch (error) {
     if (!closed) {
-      show('Could not prepare Apple Music. Check the developer credentials and try again.', true);
+      show(musicFailureMessage('setup', policyFailure || error), true);
       retry.hidden = false;
     }
   } finally {
@@ -134,13 +140,18 @@ authorize.addEventListener('click', async () => {
   authorize.disabled = true;
   show('Waiting for Apple Music authorization…');
   let token = '';
+  let stage = 'apple';
+  let result = null;
+  policyFailure = null;
   try {
     // authorize() starts synchronously from the click, including Apple’s popup.
     token = await authorizeToken(music);
     if (closed) return;
     show('Verifying the connection on the Pi…');
-    const result = await musicRequest(key, { action: 'authorize', user_token: token }, fetch, activity.signal);
+    stage = 'pi-request';
+    result = await musicRequest(key, { action: 'authorize', user_token: token }, fetch, activity.signal);
     if (closed) return;
+    stage = 'pi-verify';
     if (!result?.connected || !['ready', 'empty'].includes(result.state) || result.error) {
       throw new Error('The account could not be verified.');
     }
@@ -148,10 +159,10 @@ authorize.addEventListener('click', async () => {
     music = null;
     show('Apple Music connected. You can close this tab.');
     opener.postMessage({ type: 'desk-matrix-music-connected' }, origin);
-  } catch {
+  } catch (error) {
     if (!closed) {
       music = null;
-      show('Could not connect to Apple Music. Check your subscription and pop-up settings, then try again.', true);
+      show(musicFailureMessage(stage, stage === 'apple' && policyFailure ? policyFailure : error, result), true);
       retry.hidden = false;
     }
   } finally {
@@ -171,6 +182,7 @@ function cleanup() {
   activity.abort();
   clearTimeout(pairingTimer);
   window.removeEventListener('message', receive);
+  document.removeEventListener('securitypolicyviolation', policyViolation);
 }
 
 window.addEventListener('pagehide', cleanup, { once: true });
