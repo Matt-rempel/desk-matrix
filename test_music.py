@@ -164,13 +164,52 @@ class MusicTests(unittest.TestCase):
         self.assertEqual(other.poll(force=True), stale)
         self.assertEqual(self.request.call_count, 2)
         self.now += 60
-        self.request.side_effect = music._HTTPStatus(401)
+        self.request.side_effect = music._HTTPStatus(403)
         revoked = other.poll(force=True)
         self.assertEqual(revoked["state"], "reconnect")
+        self.assertEqual(revoked["last_error_http_status"], 403)
         self.assertIsNone(revoked["track"])
         self.assertFalse(revoked["connected"])
         self.assertFalse(any(self.token in p.read_text() for p in (self.root / "music").iterdir() if p.is_file()))
 
+
+    def test_developer_auth_failure_keeps_account_and_recovers_without_consent(self):
+        first = self.connect()
+        self.now += 30
+        self.request.side_effect = music._HTTPStatus(401)
+        stale = self.store.poll()
+        self.assertEqual(stale["state"], "error")
+        self.assertTrue(stale["connected"])
+        self.assertEqual(stale["track"], first["track"])
+        self.assertEqual(stale["last_checked"], first["last_checked"])
+        self.assertEqual(stale["last_error_http_status"], 401)
+        self.assertIn("developer", stale["error"].lower())
+        self.assertNotIn(self.token, json.dumps(stale))
+        attempts = self.request.call_count
+        self.request.side_effect = None
+        other = music.Store(self.root)
+        self.assertEqual(other.poll(), stale)
+        self.assertEqual(self.request.call_count, attempts)
+        self.now += 30
+        recovered = other.poll()
+        self.assertEqual(recovered["state"], "ready")
+        self.assertTrue(recovered["connected"])
+        self.assertIsNone(recovered["error"])
+        self.assertIsNone(recovered["last_error_http_status"])
+        self.assertEqual(self.request.call_args.kwargs["headers"]["Music-User-Token"], self.token)
+
+    def test_first_connection_developer_rejection_is_not_account_expiry(self):
+        self.configure()
+        self.request.side_effect = music._HTTPStatus(401)
+        failed = self.store.connect(self.token)
+        self.assertEqual(failed["state"], "error")
+        self.assertEqual(failed["last_error_http_status"], 401)
+        self.assertFalse(failed["connected"])
+        self.assertIn("developer", failed["error"].lower())
+        self.request.side_effect = None
+        connected = self.store.connect(self.token)
+        self.assertTrue(connected["connected"])
+        self.assertIsNone(connected["last_error_http_status"])
 
     def test_long_retry_after_blocks_normal_and_forced_polls(self):
         self.connect()

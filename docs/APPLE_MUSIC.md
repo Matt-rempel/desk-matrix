@@ -51,6 +51,8 @@ It does not print Apple’s raw SDK errors, request URLs, private keys, or token
 - `PI_HTTP_401`: the settings browser needs pairing again. Close the connection
   tab, pair the main settings page, then retry.
 - `PI_HTTP_403`: reopen settings at the Pi’s paired HTTPS address.
+- `PI_DEVELOPER_REJECTED`: Apple rejected the app’s developer token (HTTP 401),
+  rather than reporting expired subscriber consent. Check the MusicKit key setup.
 - `PI_ACCOUNT_REJECTED`: Apple returned authorization, but the Pi could not verify
   it against the history API. Check the subscription and MusicKit setup.
 - `PI_HISTORY_CHECK_FAILED` / `PI_REQUEST_FAILED` / other `PI_HTTP_*`: Apple
@@ -75,7 +77,15 @@ rate-limit backoff. [Tuneshine describes the same limitation](https://links.tune
   total track length. **Last checked** means a successful history fetch.
 - Missing connection/history/artwork have placeholders. Brief network failures
   retain the last good item with **STALE** on the panel and error details in settings.
-- Invalid/expired authorization clears track data and requires reconnect.
+- Account authorization rejected with HTTP 403 clears track data and requires
+  reconnect. The message reports a rejection; it does not establish expiration.
+- HTTP 401 indicates a developer-token authentication problem. It keeps an already
+  connected account, artwork and track, displays a specific error, and retries with
+  the normal backoff. Each history request signs a fresh one-hour developer token;
+  that token lifetime does not require hourly account sign-in. See
+  [Apple’s response-code definitions](https://developer.apple.com/documentation/applemusicapi/handling-requests-and-responses).
+- Status includes `last_error_http_status` (a numeric status or null), cleared after
+  a successful check. It does not include Apple response bodies or credentials.
 - **Disconnect** removes developer credentials, account token, and personal
   artwork/history caches from the Pi. It does not cancel your subscription.
 

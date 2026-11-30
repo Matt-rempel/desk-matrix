@@ -187,6 +187,7 @@ def _status(account):
         "message": _MESSAGES[state],
         "last_checked": account.get("last_checked"),
         "error": account.get("error"),
+        "last_error_http_status": account.get("last_error_http_status"),
         "track": account.get("track"),
     }
 
@@ -388,6 +389,7 @@ class Store:
                 track["observed_at"] = observed or datetime.fromtimestamp(time.time(), timezone.utc).isoformat()
             account.update(
                 user_token=token, state="ready" if track is not None else "empty", error=None,
+                last_error_http_status=None,
                 track=track, last_checked=datetime.fromtimestamp(checked, timezone.utc).isoformat(),
                 next_check=max(checked + POLL_INTERVAL, time.time()), failures=0, rate_until=0,
             )
@@ -396,12 +398,15 @@ class Store:
 
     def _failed(self, account, exc=None, *, replacing=False):
         now = time.time()
-        if exc and exc.code in (401, 403):
+        account["last_error_http_status"] = exc.code if exc else None
+        # Apple distinguishes developer authentication (401) from subscriber
+        # authentication (403). A bad app token must not destroy user consent.
+        if exc and exc.code == 403:
             if replacing and account.get("user_token"):
                 account["error"] = "Apple Music could not verify the new account."
                 return
             account.pop("user_token", None)
-            account.update(state="reconnect", track=None, error="Apple Music authorization expired or is invalid.")
+            account.update(state="reconnect", track=None, error="Apple rejected the account authorization (HTTP 403). Reconnect Apple Music.")
             self._clear_artwork()
             return
         if exc and exc.code == 429:
@@ -411,6 +416,10 @@ class Store:
             failures = min(account.get("failures", 0) + 1, 6)
             account.update(failures=failures, next_check=now + POLL_INTERVAL * 2 ** (failures - 1))
             message = "Apple Music could not be reached or returned an invalid response."
+            if exc and exc.code == 401:
+                message = "Apple rejected the developer credentials (HTTP 401). "
+                message += ("Your account connection has been kept; Desk Matrix will retry automatically."
+                            if account.get("user_token") else "Check the MusicKit key setup.")
         account.update(state="error", error=message)
 
     def _artwork(self, url):

@@ -237,3 +237,13 @@ test('connection page distinguishes an Apple rejection from a Pi rejection after
     }
   }
 });
+
+
+test('developer rejection during Pi verification does not ask to reconnect the subscriber', () => {
+  const message = musicFailureMessage('pi-verify', null, {
+    state: 'error', last_error_http_status: 401, error: 'secret',
+  });
+  assert.match(message, /developer/i);
+  assert.match(message, /\[PI_DEVELOPER_REJECTED\]/);
+  assert.doesNotMatch(message, /secret|expired/i);
+});

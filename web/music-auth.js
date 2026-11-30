@@ -115,6 +115,9 @@ export function musicFailureMessage(stage, error, result) {
     PI_HTTP_429: 'The Pi is limiting connection attempts. Wait before retrying.',
   };
   let code = Object.hasOwn(messages, error?.code) ? error.code : '';
+  if (!code && stage === 'pi-verify' && result?.last_error_http_status === 401) {
+    return 'Apple rejected the app’s developer credentials, not an account expiry. Check the MusicKit key setup in Music settings. [PI_DEVELOPER_REJECTED]';
+  }
   if (!code && stage === 'pi-verify') {
     code = result?.state === 'reconnect' ? 'PI_ACCOUNT_REJECTED' : 'PI_HISTORY_CHECK_FAILED';
     const text = code === 'PI_ACCOUNT_REJECTED'
