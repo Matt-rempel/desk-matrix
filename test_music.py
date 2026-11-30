@@ -232,9 +232,67 @@ class MusicTests(unittest.TestCase):
         self.assertEqual(self.request.call_count, attempts)
         for _ in range(6):
             self.now += 120
-            self.store.poll(force=True)
+            self.store.poll()
         saved = json.loads(self.store.account_path.read_text())
-        self.assertLessEqual(saved["next_check"] - self.now, 120)
+        self.assertEqual(saved["next_check"] - self.now, 120)
+
+    def test_failed_manual_check_preserves_automatic_backoff(self):
+        first = self.connect()
+        self.request.side_effect = music._HTTPStatus(401)
+        self.now += 5
+        self.store.poll()
+        self.now += 30
+        self.store.poll()
+        scheduled = json.loads(self.store.account_path.read_text())
+        self.assertEqual(scheduled["failures"], 2)
+        self.now += 50
+
+        result = self.store.poll(force=True)
+        saved = json.loads(self.store.account_path.read_text())
+        self.assertEqual(result["last_error_http_status"], 401)
+        self.assertTrue(result["connected"])
+        self.assertEqual(result["track"], first["track"])
+        self.assertEqual(saved["next_check"], scheduled["next_check"])
+        self.assertEqual(saved["failures"], 2)
+        record = self.store.diagnostics()["records"][0]
+        self.assertEqual(record["source"], "manual")
+        self.assertEqual(record["retry_in_s"], 10)
+
+        self.request.side_effect = None
+        self.now += 10
+        self.assertEqual(music.Store(self.root).poll()["state"], "ready")
+
+    def test_manual_network_failure_preserves_normal_poll_deadline(self):
+        self.connect()
+        scheduled = json.loads(self.store.account_path.read_text())["next_check"]
+        self.now += 1
+        self.request.side_effect = TimeoutError()
+        result = self.store.poll(force=True)
+        saved = json.loads(self.store.account_path.read_text())
+        self.assertEqual(result["state"], "error")
+        self.assertEqual(saved["next_check"], scheduled)
+        self.assertEqual(saved["failures"], 0)
+
+        self.request.side_effect = None
+        self.now += 4
+        self.assertEqual(self.store.poll()["state"], "ready")
+
+    def test_manual_check_still_honors_rate_limit_and_account_denial(self):
+        self.connect()
+        self.request.side_effect = music._HTTPStatus(429, "3600")
+        result = self.store.poll(force=True)
+        self.assertEqual(result["last_error_http_status"], 429)
+        attempts = self.request.call_count
+        self.now += 120
+        self.assertEqual(self.store.poll(force=True), result)
+        self.assertEqual(self.store.poll(), result)
+        self.assertEqual(self.request.call_count, attempts)
+
+        self.now += 3480
+        self.request.side_effect = music._HTTPStatus(403)
+        denied = self.store.poll(force=True)
+        self.assertEqual(denied["state"], "reconnect")
+        self.assertFalse(denied["connected"])
 
     def test_auth_retry_respects_request_budget(self):
         self.configure()
