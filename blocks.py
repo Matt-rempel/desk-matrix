@@ -374,10 +374,16 @@ def b_temp(s: Slot) -> list[dict]:
     hilo = [f"H{high} L{low}", f"{high}/{low}"] if high is not None and low is not None else ["--"]
     if r.full and which in ("now", "sky"):
         value = [f"{now}°"] if now is not None else ["--°"]
-        return [icon(code if code in WEATHER else "cloud", r.x, r.y,
-                     s.icon_color(words[2]) if code in WEATHER else dim(s.color), 14, 21),
-                T(r.sub(16, 0, r.w - 16, 21), value, s.color if now is not None else dim(s.color)),
-                T(r.sub(0, 23, r.w, 9), hilo, s.accent(MUTED))]
+        high_color, low_color = s.accent("#FFB86B"), s.accent("#7CB8FF")
+        return [icon(code if code in WEATHER else "cloud", r.x + 1, r.y + 1,
+                     s.icon_color(words[2]) if code in WEATHER else dim(s.color), 21, 21),
+                T(r.sub(24, 0, 38, 15), value, s.color if now is not None else dim(s.color)),
+                T(r.sub(24, 17, 38, 5), words[0],
+                  s.accent("#B8BDC8") if code in WEATHER else dim(s.color), f="3x5"),
+                T(r.sub(2, 25, 29, 5), f"H {high}°" if high is not None else "H --",
+                  high_color if high is not None else dim(high_color), f="3x5", a="l"),
+                T(r.sub(33, 25, 29, 5), f"L {low}°" if low is not None else "L --",
+                  low_color if low is not None else dim(low_color), f="3x5", a="r")]
     unit = units.get("temp", "C")
     options = {"now": [f"{now}°{unit}", f"{now}°"] if now is not None else None,
                "high": [f"H{high}", f"{high}°"] if high is not None else None,

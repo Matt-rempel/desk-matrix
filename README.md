@@ -264,6 +264,12 @@ screens grouped into shelves:
 | Play | Message, Pixel pet, Life, Ember, Now playing |
 | Data | Market, Score, Transit, Pi health |
 
+**Right now** pairs a larger weather icon with a smaller temperature, a condition
+label and separate high/low values along the bottom. Highs default to warm orange
+and lows to cool blue; saved accent colours and palettes still take precedence.
+The screen uses your configured temperature units, with dimmed placeholders for
+missing readings.
+
 Previews are rendered on the Pi by the same code that drives the panel, so
 what you see is what the LEDs show. The Customize and Build editors play the
 selected motion and show a clock's blinking colon as it changes. **Customize**

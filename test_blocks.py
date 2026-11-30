@@ -34,6 +34,71 @@ def texts(layers):
     return [layer["s"] for layer in layers if layer["t"] == "text"]
 
 
+class BalancedWeatherTests(unittest.TestCase):
+    def context(self, **changes):
+        weather = {"temp_c": -3, "high_c": -3, "low_c": -6, "code": "cloud"}
+        weather.update(changes)
+        return RenderContext(data={"weather": weather})
+
+    def test_full_weather_has_balanced_primary_condition_and_split_extremes(self):
+        layers = render_screen(catalog.BUILTINS["weather-now"], self.context(), strict=True)
+        self.assertEqual(texts(layers), [["-3°"], ["CLOUDY"], ["H -3°"], ["L -6°"]])
+        self.assertEqual((layers[0]["w"], layers[0]["h"]), (21, 21))
+        main = layers[1]
+        ink = lit(rasterize([main]))
+        self.assertEqual(max(y for _, y in ink) - min(y for _, y in ink) + 1, 14)
+        self.assertTrue(all(24 <= x < 62 and 0 <= y < 15 for x, y in ink))
+        self.assertEqual(layers[-2]["a"], "l")
+        self.assertEqual(layers[-1]["a"], "r")
+        self.assertEqual(layers[-2]["c"], "#FFB86B")
+        self.assertEqual(layers[-1]["c"], "#7CB8FF")
+
+    def test_full_weather_converts_every_temperature_to_fahrenheit(self):
+        ctx = self.context()
+        ctx.units["temp"] = "F"
+        self.assertEqual(texts(render_screen(one("temp"), ctx, strict=True)),
+                         [["27°"], ["CLOUDY"], ["H 27°"], ["L 21°"]])
+
+    def test_partial_weather_retains_known_extreme_and_unknown_condition_is_honest(self):
+        ctx = self.context(high_c=None, code="unknown")
+        self.assertEqual(texts(render_screen(one("temp"), ctx, strict=True)),
+                         [["-3°"], ["--"], ["H --"], ["L -6°"]])
+        empty = render_screen(one("temp"), RenderContext(), strict=True)
+        self.assertEqual(texts(empty), [["--°"], ["--"], ["H --"], ["L --"]])
+        self.assertTrue(all(layer.get("c") != "#FFFFFF" for layer in empty))
+
+    def test_condition_matches_each_existing_weather_code_in_now_and_sky_views(self):
+        for code, (condition, _, _) in blocks.WEATHER.items():
+            for which in ("now", "sky"):
+                with self.subTest(code=code, which=which):
+                    layers = render_screen(one("temp", which=which), self.context(code=code), strict=True)
+                    self.assertEqual(layers[0]["n"], code)
+                    self.assertEqual(texts(layers)[1], [condition])
+
+    def test_custom_appearance_changes_primary_only_and_preserves_saved_colours(self):
+        ctx = self.context()
+        original = render_screen(one("temp", accent="#123456", icon_color="#ABCDEF"), ctx, strict=True)
+        self.assertEqual(original[0]["c"], "#ABCDEF")
+        self.assertTrue(all(layer["c"] == "#123456" for layer in original[2:]))
+        for options in ({"font": "block"}, {"font_family": "outline", "font_size": "max"}):
+            styled = render_screen(one("temp", accent="#123456", icon_color="#ABCDEF", **options), ctx, strict=True)
+            self.assertEqual(styled[0], original[0])
+            self.assertEqual(styled[2:], original[2:])
+        forced = render_screen(one("temp", accent="#123456", icon_color="#ABCDEF"), ctx, palette="night")
+        self.assertEqual(forced[0]["c"], catalog.LEGACY_PALETTES["night"]["primary"])
+        self.assertTrue(all(layer["c"] == catalog.LEGACY_PALETTES["night"]["secondary"]
+                            for layer in forced[2:]))
+
+    def test_primary_stays_in_its_region_for_long_negatives_and_saved_fonts(self):
+        for value in (-123, -40, -23, 0, 23, 100):
+            for options in ({}, {"font": "max"}, {"font_family": "digital", "font_size": "max"}):
+                with self.subTest(value=value, options=options):
+                    layers = render_screen(one("temp", **options), self.context(temp_c=value), strict=True)
+                    ink = lit(rasterize([layers[1]]))
+                    self.assertTrue(ink)
+                    self.assertTrue(all(24 <= x < 62 and 0 <= y < 15 for x, y in ink))
+
+
 class TextFontSelectionTests(unittest.TestCase):
     def test_block_temperature_changes_primary_value_but_not_high_low_label(self):
         ctx = sample_context()
