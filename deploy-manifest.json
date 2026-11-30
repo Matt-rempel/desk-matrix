@@ -14,6 +14,7 @@
     "nhl.py",
     "nhl_logos.py",
     "music.py",
+    "music_diagnostics.py",
     "providers.py",
     "library.py",
     "player.py",

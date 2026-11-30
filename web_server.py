@@ -406,6 +406,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"state": "starting", "nearby": []})
         elif path == "/api/update":
             self._json(200, update_status(fresh=parse_qs(urlsplit(self.path).query).get("fresh") == ["1"]))
+        elif path == "/api/music/diagnostics":
+            self._json(200, music.Store(DEFAULT_PATH.parent).diagnostics())
         elif path == "/api/music":
             self._json(200, music.Store(DEFAULT_PATH.parent).status())
         elif path == "/api/flicker":
@@ -514,7 +516,8 @@ class Handler(BaseHTTPRequestHandler):
     def _music_action(self, data):
         actions = {"configure": {"team_id", "key_id", "private_key"},
                    "authorize": {"user_token"}, "developer_token": set(),
-                   "check": set(), "disconnect": set()}
+                   "check": set(), "disconnect": set(), "logging": {"enabled"},
+                   "clear_log": set(), "probe_developer": set()}
         if not isinstance(data, dict) or not isinstance(data.get("action"), str):
             raise ValueError("Choose a music action")
         action = data["action"]
@@ -529,6 +532,14 @@ class Handler(BaseHTTPRequestHandler):
             return {"developer_token": store.developer_token(self.headers.get("Origin"))}
         if action == "check":
             return store.poll(force=True)
+        if action == "logging":
+            if type(data["enabled"]) is not bool:
+                raise ValueError("Choose whether to record requests.")
+            return store.set_logging(data["enabled"])
+        if action == "clear_log":
+            return store.clear_log()
+        if action == "probe_developer":
+            return store.probe_developer()
         return store.disconnect()
 
     def log_message(self, format, *args):

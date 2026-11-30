@@ -329,6 +329,73 @@ class MusicTests(unittest.TestCase):
         provider.update({"music"})
         self.assertEqual(self.request.call_count, 8)
 
+    def test_request_log_distinguishes_sources_and_never_records_credentials(self):
+        self.connect()
+        path = self.root / "music" / "requests.jsonl"
+        self.assertTrue(path.exists(), "connection checks should record safe request diagnostics")
+        first_jwt = self.request.call_args.kwargs["headers"]["Authorization"].removeprefix("Bearer ")
+        self.now += 5
+        self.store.poll()
+        self.store.poll(force=True)
+        records = [json.loads(line) for line in path.read_text().splitlines()]
+        self.assertEqual([r["source"] for r in records], ["connect", "automatic", "manual"])
+        self.assertEqual(records[-1]["attempts"][0]["status"], 200)
+        self.assertFalse(any(secret in path.read_text() for secret in (self.token, first_jwt, "PRIVATE KEY")))
+        self.assertNotIn("Été", path.read_text())
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+
+    def test_log_keeps_each_retry_and_logging_can_be_disabled(self):
+        self.connect()
+        path = self.root / "music" / "requests.jsonl"
+        self.assertTrue(path.exists())
+        self.now += 5
+        self.request.side_effect = [music._HTTPStatus(401), history(name="Recovered")]
+        self.store.poll()
+        record = json.loads(path.read_text().splitlines()[-1])
+        self.assertEqual([a["status"] for a in record["attempts"]], [401, 200])
+        self.assertEqual(record["result"], "success")
+        self.store.set_logging(False)
+        previous = path.read_bytes()
+        self.request.side_effect = None
+        self.now += 5
+        self.store.poll()
+        self.assertEqual(path.read_bytes(), previous)
+        self.assertFalse(self.store.diagnostics()["enabled"])
+        self.store.clear_log()
+        self.assertEqual(self.store.diagnostics()["records"], [])
+
+    def test_developer_probe_omits_user_token_and_keeps_history_state(self):
+        before = self.connect()
+        self.request.reset_mock()
+        result = self.store.probe_developer()
+        self.assertTrue(result["probe"]["ok"])
+        self.assertEqual(self.request.call_args.args[0], music.DEVELOPER_TEST_URL)
+        self.assertNotIn("Music-User-Token", self.request.call_args.kwargs["headers"])
+        self.assertEqual(self.store.status(), before)
+        self.assertEqual(result["records"][0]["source"], "developer_test")
+        self.assertNotIn(self.token, json.dumps(result))
+        self.assertNotIn("PRIVATE KEY", json.dumps(result))
+
+    def test_developer_probe_rate_limit_blocks_further_checks(self):
+        self.connect()
+        self.request.side_effect = music._HTTPStatus(429, "3600")
+        result = self.store.probe_developer()
+        self.assertEqual(result["probe"]["status"], 429)
+        attempts = self.request.call_count
+        self.assertEqual(self.store.probe_developer()["probe"]["error"], "rate_limit_wait")
+        self.store.poll(force=True)
+        self.assertEqual(self.request.call_count, attempts)
+
+    def test_response_metadata_is_allowlisted(self):
+        info = music._response_info({
+            "X-Apple-Request-UUID": "daf7bd24-2003-e490-bbf2-62ce39b6c152",
+            "Date": formatdate(self.now, usegmt=True), "Authorization": self.token,
+        }, 401)
+        self.assertEqual(info["status"], 401)
+        self.assertEqual(info["server_clock_delta_s"], 0)
+        self.assertNotIn(self.token, json.dumps(info))
+        self.assertNotIn("apple_request_id", music._response_info({"X-Apple-Request-UUID": self.token}))
+
     def test_first_connection_developer_rejection_is_not_account_expiry(self):
         self.configure()
         self.request.side_effect = music._HTTPStatus(401)

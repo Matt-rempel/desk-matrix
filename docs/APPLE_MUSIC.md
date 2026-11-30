@@ -63,6 +63,43 @@ The setup page must keep an origin-bearing referrer for Apple’s consent window
 The deployed `strict-origin-when-cross-origin` header supplies that for HTTPS;
 adding `no-referrer` or `noreferrer` to the Apple popup can break its return path.
 
+## Connection diagnostics and request log
+
+Open **Device → Music → Connection diagnostics**. Recording starts automatically
+with this version and can be paused. The section shows the current retry wait,
+recent success/failure counts, and automatic, manual, account-connection and
+**Test developer token** checks separately. Expand a row for each attempt’s HTTP
+status, fixed error category, duration, Apple request UUID when available, clock
+difference, Python runtime/version, and short one-way token/credential fingerprints.
+The fingerprints help compare processes; they are not usable credentials.
+
+**Test connection** calls the same history-fetch code as automatic polling but
+skips the ordinary retry wait. It still honors rate-limit deadlines. The separate
+**Test developer token** button checks Apple’s documented `/v1/test` endpoint
+without sending the account token or changing successful history timestamps.
+A rate limit from this test also pauses subsequent Apple requests.
+
+**Refresh log** reads saved diagnostics without contacting Apple. **Download log**
+saves the sanitized JSON locally. **Clear log** removes only diagnostics; it does
+not disconnect the account. Recording can be paused before clearing if you want
+it to stay empty while the display is active. The page shows up to 50 checks and
+the download includes the most recent 200. Only actual checks are recorded;
+ordinary waits and inactive-screen periods do not generate fake request entries.
+
+Logs rotate between two files of at most 128 KiB each under the private music
+state directory. Files use 0600 permissions inside the existing 0700 directory.
+Both logging and export use an explicit field allowlist: no signing keys,
+developer/user tokens, pairing credentials, request bodies/URLs, song names,
+artwork, or raw exception/Apple error messages are retained. Disk errors in this
+best-effort log do not interrupt music polling. Disconnect removes the logs and
+recording preference together with the account’s other private state.
+
+The paired endpoints are `GET /api/music/diagnostics` and existing-origin-checked
+`POST /api/music` actions `logging` (boolean `enabled`), `clear_log`, and
+`probe_developer`. The page refreshes diagnostics every five seconds only while
+the section is open. These tools identify which requests fail; they do not by
+themselves resolve intermittent rejection by Apple’s service.
+
 ## History, not live playback
 
 Apple's [recently played tracks API](https://developer.apple.com/documentation/applemusicapi/get-v1-me-recent-played-tracks)

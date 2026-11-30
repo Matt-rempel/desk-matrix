@@ -1,5 +1,6 @@
 import { getKey, request } from './api.js';
 import { appleMusicURL, fromPeer } from './music-auth.js';
+import { mountMusicDiagnostics } from './view-music-diagnostics.js';
 import { busy, confirmSheet, h, header, messageLine } from './ui.js';
 
 const MUSIC_API = '/api/music';
@@ -93,6 +94,7 @@ export function render(root) {
   let polling = null;
   let popup = null;
   let popupWatch;
+  const disposeDiagnostics = mountMusicDiagnostics(root, () => { void refresh(); });
 
   function controls() {
     connect.hidden = !data?.configured || (data.connected && data.state !== 'reconnect');
@@ -251,6 +253,7 @@ export function render(root) {
 
   return () => {
     closed = true;
+    disposeDiagnostics();
     polling?.abort();
     polling = null;
     clearInterval(timer);

@@ -15,6 +15,10 @@ class MusicApiTests(ServerTestCase):
         self.store.disconnect.return_value = {'state': 'not_configured', 'track': None}
         self.store.poll.return_value = {'state': 'empty', 'track': None}
         self.store.developer_token.return_value = 'test-developer-jwt'
+        self.store.diagnostics.return_value = {'enabled': True, 'records': []}
+        self.store.set_logging.return_value = {'enabled': False, 'records': []}
+        self.store.clear_log.return_value = {'enabled': True, 'records': []}
+        self.store.probe_developer.return_value = {'enabled': True, 'records': [{'source': 'developer_test'}]}
         item = patch('web_server.music.Store', return_value=self.store)
         item.start()
         self.addCleanup(item.stop)
@@ -60,3 +64,15 @@ class MusicApiTests(ServerTestCase):
         self.assertEqual(data['music'], self.store.status.return_value)
         self.store.status.return_value = {'state': 'ready', 'track': {'title': 'new'}}
         self.assertEqual(web_server.preview_data()['music']['track']['title'], 'new')
+
+    def test_diagnostics_and_controls_require_pairing_and_validate_boolean(self):
+        self.assertStatus(401, self.get, '/api/music/diagnostics', key=None)
+        self.assertEqual(self.get_json('/api/music/diagnostics')['records'], [])
+        self.store.poll.assert_not_called()
+        self.assertEqual(self.post('/api/music', {'action': 'logging', 'enabled': False})['enabled'], False)
+        self.store.set_logging.assert_called_once_with(False)
+        self.assertEqual(self.post('/api/music', {'action': 'clear_log'})['records'], [])
+        self.assertEqual(self.post('/api/music', {'action': 'probe_developer'})['records'][0]['source'], 'developer_test')
+        self.assertStatus(403, self.post, '/api/music', {'action': 'clear_log'}, origin='https://wrong.example')
+        for value in ('false', 0, None):
+            self.assertStatus(400, self.post, '/api/music', {'action': 'logging', 'enabled': value})

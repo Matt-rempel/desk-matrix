@@ -766,3 +766,18 @@ main { padding-bottom: calc(48px + env(safe-area-inset-bottom)); outline: none; 
 .music-connect-page .music-setup { margin: 16px; }
 .music-connect-page .music-setup > .btn { margin-top: 0; }
 .music-editor-note { margin-top: 0; }
+
+/* Music diagnostics: compact request rows, with technical details on demand. */
+.music-diagnostics > summary { cursor: pointer; }
+.music-diagnostics-body { display: grid; gap: 14px; padding-top: 16px; }
+.music-debug-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.music-debug-actions .btn { min-width: 0; white-space: normal; }
+.music-log { min-width: 0; }
+.music-log-entry { border-top: 1px solid var(--line); }
+.music-log-entry > summary { display: grid; grid-template-columns: minmax(70px, .9fr) minmax(0, 1.3fr) auto; gap: 8px; padding-block: 14px; cursor: pointer; align-items: center; font-size: .875rem; }
+.music-log-time { font-variant-numeric: tabular-nums; }
+.music-log-ok { color: var(--success, var(--text)); }
+.music-log-detail { display: grid; gap: 10px; padding: 0 0 14px; overflow-wrap: anywhere; }
+.music-log-detail p { margin: 0; }
+.music-log-attempt { display: grid; gap: 4px; }
+.music-log-detail code { font-size: .8rem; }
