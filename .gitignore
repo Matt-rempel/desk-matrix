@@ -16,5 +16,7 @@ public-host
 *.swo
 *.key
 *.pem
+*.p8
+/music/
 id_*
 work/

@@ -262,6 +262,11 @@ export function render(root) {
   renderSources();
   root.append(group('Data sources', 'src-h', sourcesHost));
 
+  root.append(group('Music', 'music-h', h('div', { class: 'card card-pad' },
+    h('div', { class: 'row-title' }, 'Apple Music'),
+    h('p', { class: 'card-note' }, 'Connect your account to display recently played tracks and album artwork.'),
+    h('a', { class: 'btn btn-secondary', href: '#/music' }, 'Open Music settings'))));
+
   // ---- this browser ---------------------------------------------------------------
   root.append(group('Display diagnostics', 'debug-h', h('div', { class:'card card-pad' },
     h('div', { class:'row-title' }, 'Debug flicker'),

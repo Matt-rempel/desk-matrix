@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 
 import blocks
 import catalog
+import music
 import flicker
 from flight_lookup import normalize_flight, request_flight, request_nearby
 from player import apply_motion
@@ -59,7 +60,7 @@ PWA_FILES = {
     "/icon-512.png": ("icon-512.png", "image/png"),
     "/offline.html": ("offline.html", "text/html; charset=utf-8"),
 }
-POST_ROUTES = ("/api/settings", "/api/display", "/api/library", "/api/preview", "/api/update", "/api/flight-check", "/api/nearby", "/api/flicker")
+POST_ROUTES = ("/api/settings", "/api/display", "/api/library", "/api/preview", "/api/update", "/api/flight-check", "/api/nearby", "/api/flicker", "/api/music")
 
 _catalog_body: bytes | None = None
 _data_cache: dict = {"key": None, "data": None}
@@ -167,7 +168,9 @@ def preview_data() -> dict:
         key = None
     with _data_lock:
         if _data_cache["data"] is not None and _data_cache["key"] == key:
-            return copy.deepcopy(_data_cache["data"])
+            result = copy.deepcopy(_data_cache["data"])
+            result["music"] = music.Store(DEFAULT_PATH.parent).status()
+            return result
         data = catalog.sample_data()
         if key is not None:
             try:
@@ -177,7 +180,9 @@ def preview_data() -> dict:
             except (OSError, ValueError):
                 pass
         _data_cache.update(key=key, data=data)
-        return copy.deepcopy(data)
+        result = copy.deepcopy(data)
+        result["music"] = music.Store(DEFAULT_PATH.parent).status()
+        return result
 
 
 def frame_hex(pixels) -> str:
@@ -334,9 +339,21 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy", "default-src 'self'; connect-src 'self'; "
-                         "script-src 'self'; style-src 'self'; form-action 'self'; "
-                         "base-uri 'none'; frame-ancestors 'none'")
+        if urlsplit(self.path).path == "/music-connect.html":
+            self.send_header("Content-Security-Policy", "default-src 'self'; "
+                             "script-src 'self' https://js-cdn.music.apple.com; "
+                             "connect-src 'self' https://api.music.apple.com https://amp-api.music.apple.com "
+                             "https://play.itunes.apple.com https://buy.music.apple.com; "
+                             "frame-src https://authorize.music.apple.com https://music.apple.com "
+                             "https://appleid.apple.com https://idmsa.apple.com; "
+                             "img-src 'self' data:; style-src 'self'; "
+                             "form-action 'self' https://authorize.music.apple.com; "
+                             "base-uri 'none'; frame-ancestors 'none'")
+            self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        else:
+            self.send_header("Content-Security-Policy", "default-src 'self'; connect-src 'self'; "
+                             "script-src 'self'; style-src 'self'; form-action 'self'; "
+                             "base-uri 'none'; frame-ancestors 'none'")
         self.end_headers()
         self.wfile.write(body)
 
@@ -346,6 +363,8 @@ class Handler(BaseHTTPRequestHandler):
     def _static(self, path: str) -> bool:
         if path == "/":
             name, content_type = "index.html", "text/html; charset=utf-8"
+        elif path == "/music-connect.html":
+            name, content_type = "music-connect.html", "text/html; charset=utf-8"
         elif path in PWA_FILES:
             name, content_type = PWA_FILES[path]
         else:
@@ -387,6 +406,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"state": "starting", "nearby": []})
         elif path == "/api/update":
             self._json(200, update_status(fresh=parse_qs(urlsplit(self.path).query).get("fresh") == ["1"]))
+        elif path == "/api/music":
+            self._json(200, music.Store(DEFAULT_PATH.parent).status())
         elif path == "/api/flicker":
             self._json(200, flicker.Store(FLICKER_ROOT).status())
         else:
@@ -437,6 +458,9 @@ class Handler(BaseHTTPRequestHandler):
             if length <= 0:
                 raise ValueError("Request is empty")
             data = json.loads(self.rfile.read(length))
+            if path == "/api/music":
+                self._json(200, self._music_action(data))
+                return
             if path == "/api/flicker":
                 self._json(200, flicker.Store(FLICKER_ROOT).action(data, self._library()))
                 return
@@ -486,6 +510,26 @@ class Handler(BaseHTTPRequestHandler):
             self._json(500, {"error": f"Could not save: {exc}"})
             return
         self._json(200, result)
+
+    def _music_action(self, data):
+        actions = {"configure": {"team_id", "key_id", "private_key"},
+                   "authorize": {"user_token"}, "developer_token": set(),
+                   "check": set(), "disconnect": set()}
+        if not isinstance(data, dict) or not isinstance(data.get("action"), str):
+            raise ValueError("Choose a music action")
+        action = data["action"]
+        if action not in actions or set(data) != actions[action] | {"action"}:
+            raise ValueError("Invalid music request fields")
+        store = music.Store(DEFAULT_PATH.parent)
+        if action == "configure":
+            return store.configure({key: data[key] for key in actions[action]})
+        if action == "authorize":
+            return store.connect(data["user_token"])
+        if action == "developer_token":
+            return {"developer_token": store.developer_token(self.headers.get("Origin"))}
+        if action == "check":
+            return store.poll(force=True)
+        return store.disconnect()
 
     def log_message(self, format, *args):
         print("flightboard web:", format % args, flush=True)

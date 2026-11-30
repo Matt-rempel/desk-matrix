@@ -56,9 +56,10 @@ export class ApiError extends Error {
   constructor(message, status) { super(message); this.status = status; }
 }
 
-export async function request(path, { method = 'GET', body } = {}) {
+export async function request(path, { method = 'GET', body, signal } = {}) {
   const headers = { 'X-Flightboard-Key': key };
   const init = { method, headers, cache: 'no-store' };
+  if (signal) init.signal = signal;
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(body);
@@ -66,7 +67,8 @@ export async function request(path, { method = 'GET', body } = {}) {
   let response;
   try {
     response = await fetch(path, init);
-  } catch {
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error;
     throw new ApiError('Could not reach the Pi. Check that it is on and connected.', 0);
   }
   let data = null;
@@ -114,7 +116,7 @@ function cacheKey(screen) {
 }
 
 function usesLiveData(screen) {
-  return (screen.slots || []).some((slot) => slot.block === 'nhl' || slot.block === 'clock_design' || slot.options?.source === 'follow'
+  return (screen.slots || []).some((slot) => slot.block === 'music' || slot.block === 'nhl' || slot.block === 'clock_design' || slot.options?.source === 'follow'
     || (['time', 'world_clock', 'analog_clock'].includes(slot.block) && slot.options?.show_seconds === true));
 }
 

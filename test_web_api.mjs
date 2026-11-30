@@ -64,6 +64,35 @@ test('NHL clocks opt into live previews and scores never reuse a cached frame', 
   } finally { globalThis.fetch = previous; }
 });
 
+test('music previews animate text and refresh when a different track arrives', async () => {
+  const { hasLiveClock } = await import('./web/matrix.js');
+  const screen = { layout: 'full', slots: [{ block: 'music', options: {} }] };
+  assert.equal(hasLiveClock(screen), true);
+  globalThis.localStorage = memoryStorage();
+  globalThis.sessionStorage = memoryStorage();
+  const api = await loadApi(); api.setKey(KEY);
+  const previous = globalThis.fetch; let calls = 0;
+  globalThis.fetch = async () => ({ ok: true, status: 200,
+    json: async () => ({ frames: [(++calls === 1 ? 'a' : 'b').repeat(12288)] }) });
+  try {
+    const first = await api.preview(screen);
+    assert.equal(api.cachedPreview(screen), null);
+    assert.notEqual(first, await api.preview(screen));
+  } finally { globalThis.fetch = previous; }
+});
+
+test('request forwards cancellation to prevent stale settings views', async () => {
+  const api = await loadApi();
+  const previous = globalThis.fetch;
+  const controller = new AbortController();
+  globalThis.fetch = async (_path, options) => {
+    assert.equal(options.signal, controller.signal);
+    return { ok: true, status: 200, json: async () => ({ state: 'ready' }) };
+  };
+  try { assert.equal((await api.request('/api/music', { signal: controller.signal })).state, 'ready'); }
+  finally { globalThis.fetch = previous; }
+});
+
 test('font and size changes preserve the other choice and legacy screen options', async () => {
   const { fontSettings, chooseFont } = await import('./web/fonts.js');
   const legacy = { display: ['standard', 'xl'], block: ['block', 'auto'], max: ['standard', 'max'],

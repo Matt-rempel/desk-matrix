@@ -13,6 +13,7 @@
     "airline_logos.py",
     "nhl.py",
     "nhl_logos.py",
+    "music.py",
     "providers.py",
     "library.py",
     "player.py",

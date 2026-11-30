@@ -731,6 +731,7 @@ def run(matrix, args, *, stop_after: int | None = None, stop_event: threading.Ev
     debug_renderer = flicker.TrialRenderer()
     measurements = flicker.Measurements()
     cached_data = flicker.read_json(state_dir / "data.json", {})
+    cached_data.pop("music", None)  # Music's private store owns its lifecycle.
     debug_key = None
     debug_player = None
     matrix.Clear()
@@ -863,7 +864,8 @@ def run(matrix, args, *, stop_after: int | None = None, stop_event: threading.Ev
             if now >= next_data:
                 next_data = now + DATA_S
                 try:
-                    _write_json(data, state_dir / "data.json", 0o640)
+                    _write_json({key: value for key, value in data.items() if key != "music"},
+                                state_dir / "data.json", 0o640)
                 except (OSError, TypeError, ValueError) as exc:
                     _log(f"data error: {exc}")
             frames += 1

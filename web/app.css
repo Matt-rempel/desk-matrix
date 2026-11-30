@@ -742,3 +742,27 @@ main { padding-bottom: calc(48px + env(safe-area-inset-bottom)); outline: none; 
 .flicker-metrics dd { margin: 0; text-align: right; }
 .flicker-notes textarea { width: 100%; margin-top: 12px; }
 .flicker-banner { display: block; padding: 12px 16px; margin: 8px var(--gutter) 16px; border: 1px solid var(--accent); border-radius: 16px; color: var(--text); text-decoration: none; }
+
+/* Apple Music setup and connection */
+.music-setup { display: grid; gap: 12px; }
+.music-page { max-width: 760px; margin-inline: auto; padding: 0 var(--gutter) 24px; display: grid; gap: 16px; }
+.music-page > .subbar { margin-inline: calc(-1 * var(--gutter)); }
+.music-page > .intro { margin: 0; }
+.music-setup p { margin: 0; }
+.music-summary { display: grid; gap: 8px; }
+.music-state { font-weight: 600; }
+.music-track { display: grid; gap: 4px; padding-block: 12px; overflow-wrap: anywhere; }
+.music-track a { margin-top: 4px; }
+.music-actions { flex-wrap: wrap; margin-top: 0; }
+.music-actions > .btn-danger-outline { width: auto; margin: 0; }
+.music-actions:has(> .btn:not([hidden])) { margin-block: 4px; }
+.music-developer > summary { cursor: pointer; }
+.music-developer[open] > summary { margin-bottom: 12px; }
+.music-key-file { min-width: 0; }
+.music-history-list { margin: 0; padding-inline-start: 20px; }
+.music-history-list li + li { margin-top: 4px; }
+.music-error { color: var(--danger); }
+.music-connect-page .subbar-title { grid-column: 1 / -1; }
+.music-connect-page .music-setup { margin: 16px; }
+.music-connect-page .music-setup > .btn { margin-top: 0; }
+.music-editor-note { margin-top: 0; }
