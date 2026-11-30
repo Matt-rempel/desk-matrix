@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Connect Apple Music · Desk Matrix</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/music-connect.js" type="module"></script>
+</head>
+<body>
+  <main class="page music-connect-page">
+    <header class="subbar"><h1 class="subbar-title">Connect Apple Music</h1></header>
+    <section class="card card-pad music-setup">
+      <p>Allow Desk Matrix to read your recent listening history. Your music continues playing on your iPhone or Mac.</p>
+      <p id="music-auth-status" role="status" aria-live="polite">Connecting to your paired setup page…</p>
+      <button id="music-auth-reset" class="btn btn-secondary" type="button" hidden>Reset previous Apple Music authorization</button>
+      <button id="music-authorize" class="btn btn-primary" type="button" disabled>Continue with Apple Music</button>
+      <button id="music-auth-retry" class="btn btn-secondary" type="button" hidden>Retry Apple Music setup</button>
+      <button id="music-close" class="btn btn-secondary" type="button">Close this tab</button>
+      <a id="music-auth-return" href="/#/music" hidden>Go to Music settings</a>
+      <p class="card-note">Apple handles sign-in. Desk Matrix never asks for your Apple password. Enable Listening History on the devices you use.</p>
+    </section>
+  </main>
+</body>
+</html>

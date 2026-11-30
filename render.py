@@ -777,7 +777,7 @@ def _spark(canvas: _Canvas, L: dict) -> None:
 def _draw(canvas: _Canvas, L: dict, elapsed: float) -> None:
     kind = L.get("t")
     if kind == "text":
-        _text(canvas, L, elapsed)
+        _text(canvas, L, L.get("_elapsed", elapsed))
     elif kind == "icon":
         _icon(canvas, L)
     elif kind == "px":

@@ -11,6 +11,7 @@ import * as draw from './view-draw.js';
 import * as lineup from './view-lineup.js';
 import * as device from './view-device.js';
 import * as flicker from './view-flicker.js';
+import * as music from './view-music.js';
 
 installInputMode();
 const main = document.getElementById('main');
@@ -30,7 +31,7 @@ export function parseRoute(hash = location.hash) {
     '': ['gallery', gallery, true], customize: ['customize', customize, false],
     build: ['build', build, false], draw: ['draw', draw, false],
     lineup: ['lineup', lineup, true], device: ['device', device, true],
-    flicker: ['flicker', flicker, false],
+    flicker: ['flicker', flicker, false], music: ['music', music, false],
   };
   const hit = table[name] || table[''];
   return { name: hit[0], view: hit[1], top: hit[2], id: parts[1] || null, params };
@@ -60,7 +61,7 @@ function route() {
   page.append(body);
   main.append(page);
   cleanup = r.view.render(body, { id: r.id, params: r.params, go }) || null;
-  const titles = { gallery: 'Screens', customize: 'Customize', build: 'Build a screen', draw: 'Pixel studio', lineup: 'Lineup', device: 'Device', flicker: 'Debug flicker' };
+  const titles = { gallery: 'Screens', customize: 'Customize', build: 'Build a screen', draw: 'Pixel studio', lineup: 'Lineup', device: 'Device', flicker: 'Debug flicker', music: 'Music' };
   document.title = `${titles[r.name] || 'Screens'} · Desk Matrix`;
   window.scrollTo(0, 0);
   // Move focus for screen-reader users when navigating between views.

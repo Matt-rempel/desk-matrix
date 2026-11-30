@@ -141,6 +141,20 @@ CITIES = {
 }
 
 BLOCKS = {
+    "music": _block("Apple Music", "♫", "music", {
+        "show_artist": {**_bool(True), "label": "Show artist"},
+        "show_album": {**_bool(True), "label": "Show album"},
+        "detail": {"type": "enum", "default": "duration", "label": "Bottom detail",
+                   "choices": ["duration", "year", "genre", "track", "off"],
+                   "labels": {"duration": "Total duration", "year": "Release year", "genre": "Genre",
+                              "track": "Track number", "off": "Off"}},
+        "text_color": {"type": "enum", "default": "auto", "label": "Text colour",
+                       "choices": ["auto", "white", "custom"],
+                       "labels": {"auto": "From artwork", "white": "White", "custom": "Custom"}},
+        "text_motion": {"type": "enum", "default": "scroll", "label": "Long text",
+                        "choices": ["scroll", "page", "truncate"],
+                        "labels": {"scroll": "Scroll", "page": "Page", "truncate": "Truncate"}}},
+        64, 32, ["music"]),
     "clock_design": _block("Clock design", "10:24", "time", {
         "design": {"type": "enum", "default": "platform", "choices": list(DESIGN_NAMES),
                    "labels": DESIGN_NAMES, "label": "Design", "control": "select"},
@@ -346,6 +360,8 @@ BUILTIN_SCREENS = [
             "play", "Conway, forever", "Offline"),
     _screen("play-fire", "Ember", "full", [_slot("fire", "#FF7A1F")],
             "play", "Ambient fire", "Offline"),
+    _screen("music-album", "Recently played", "full", [_slot("music", INK)],
+            "music", "Album artwork · song · artist", "Apple Music"),
     _screen("play-music", "Now playing", "full", [
         _slot("feed", INK, feed_id=SAMPLE_FEEDS["music"], label="NOW", icon="note",
               accent=MUTED, icon_color="#B98CFF")], "play", "From your speaker", "JSON feed"),
@@ -427,6 +443,8 @@ SHELVES = [
     {"id": "focus", "title": "Focus", "source": "Offline",
      "blurb": "Timers and countdowns you start from your phone.",
      "items": ["focus-pomodoro", "focus-countdown", "focus-streak", "focus-nextup"]},
+    {"id": "music", "title": "Music", "source": "Apple Music",
+     "blurb": "Album artwork and details from your listening history.", "items": ["music-album"]},
     {"id": "play", "title": "Play", "source": "Offline",
      "blurb": "Messages, pets and ambient light for when nothing needs saying.",
      "items": ["play-message", "play-pet", "play-life", "play-fire", "play-music"]},

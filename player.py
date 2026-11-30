@@ -214,6 +214,8 @@ class Player:
         # what is on the panel
         self._shown_key = None
         self._screen_started = 0.0
+        self._music_key = None
+        self._music_started = 0.0
         self._last_pixels: list | None = None
         self._from_pixels: list | None = None
         self._transition_started = 0.0
@@ -595,6 +597,12 @@ class Player:
             pixels = self._flash(screen, mono - interrupt["started"], night)
         else:
             ctx = self._context(local, now, elapsed, self._screen_data(screen, data))
+            if any(slot.get("block") == "music" for slot in screen.get("slots") or ()):
+                track = (data.get("music") or {}).get("track") or {}
+                music_key = (shown_key, track.get("id"), track.get("observed_at"))
+                if music_key != self._music_key:
+                    self._music_key, self._music_started = music_key, mono
+                ctx.music_elapsed = max(0.0, mono - self._music_started)
             if any(slot.get("block") == "nhl" for slot in screen.get("slots") or ()):
                 ctx.nhl_elapsed = self._nhl_elapsed.get(screen_id, 0.0)
                 ctx.nhl_postgame = bool(interrupt and interrupt['name'] == 'nhl_live'

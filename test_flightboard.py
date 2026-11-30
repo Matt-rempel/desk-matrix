@@ -438,6 +438,13 @@ class RunLoopTests(unittest.TestCase):
         self.assertEqual(data["health"]["feed_age_s"], 7)
         self.assertEqual(stat.S_IMODE((self.dir / "data.json").stat().st_mode), 0o640)
 
+    def test_music_metadata_has_no_second_persistent_preview_cache(self):
+        self.libraries = [self.lineup("music-album")]
+        provider = FakeProviders()
+        provider.snapshot = lambda: {"health": {}, "music": {"state": "ready", "track": {"title": "PRIVATE SONG"}}}
+        self.run_loop(40, step=1, providers=provider)
+        self.assertNotIn("music", json.loads((self.dir / "data.json").read_text()))
+
     def test_editor_check_uses_provider_without_changing_the_display(self):
         from flight_lookup import request_flight
         self.libraries = [self.lineup("time-classic")]

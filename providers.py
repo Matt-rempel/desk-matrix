@@ -25,6 +25,7 @@ import urllib.request
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import nhl
+import music
 
 USER_AGENT = "Flightboard/0.4 personal (desk matrix)"
 MAX_BYTES = 1024 * 1024
@@ -816,6 +817,9 @@ class Providers:
 
     def _job_for(self, need: str, feeds_by_id: dict):
         lat, lon, tz = self._location()
+        if need == "music":
+            store = music.Store(self._state_dir or Path(__file__).parent)
+            return need, 30, store.poll, None
         if need.startswith("nhl:"):
             team = need[4:]
             if team not in nhl.TEAMS:
@@ -888,6 +892,12 @@ class Providers:
             source.busy = False
             if generation != self._generation or self._sources.get(source.key) is not source:
                 return
+            if source.key == "music":
+                # A normal return may be local cache, no credentials, backoff or
+                # a handled HTTP failure. It is not evidence of connectivity.
+                source.data, source.fetched_at, source.error = data, self._now(), error
+                source.next_due = self._mono() + interval
+                return
             self._net_attempted = True
             mono = self._mono()
             if error is None:
@@ -937,6 +947,10 @@ class Providers:
                 net_ok = None
             offline_since = self._offline_since
         snap: dict = {}
+        if "music" in needs:
+            # Atomic store reads prevent a disconnected/replaced account being
+            # resurrected by an older provider result. Never fetch on this thread.
+            snap["music"] = music.Store(self._state_dir or Path(__file__).parent).status()
         weather = sources.get("weather", (None,))[0]
         if weather:
             weather["age_s"] = _age(weather.get("observed_at"), now)

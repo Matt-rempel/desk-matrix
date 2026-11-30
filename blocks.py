@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 import zlib
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
@@ -65,6 +66,7 @@ class RenderContext:
     nhl_elapsed: float | None = None
     animate_clock: bool = True
     nhl_postgame: bool = False
+    music_elapsed: float | None = None
 
 
 def _valid_color(value) -> bool:
@@ -1219,7 +1221,93 @@ def b_clock_design(s: Slot) -> list[dict]:
                                 for i, pixel in enumerate(pixels) if any(pixel)]}]
 
 
+def b_music(s: Slot) -> list[dict]:
+    """History observations only: no invented playback state or progress."""
+    source = s.source("music") or {}
+    track = source.get("track")
+    track = track if isinstance(track, dict) else None
+    r = s.rect
+    layers = []
+    artwork = (track or {}).get("artwork") or {}
+    rgb = artwork.get("rgb") if isinstance(artwork, dict) else None
+    if isinstance(rgb, str) and re.fullmatch(r"[0-9a-fA-F]{6144}", rgb):
+        pixels = bytes.fromhex(rgb)
+        layers.append({"t": "pts", "p": [[r.x + i % 32, r.y + i // 32,
+                       tuple(pixels[i * 3:i * 3 + 3])] for i in range(1024)]})
+    else:
+        # Neutral record sleeve; no copyrighted sample cover passed off as live.
+        layers.extend([{"t": "rect", "x": r.x, "y": r.y, "w": 32, "h": 32, "c": "#111118"},
+                       {"t": "circle", "cx": r.x + 16, "cy": r.y + 16, "r": 11, "c": "#5E5C58"},
+                       {"t": "circle", "cx": r.x + 16, "cy": r.y + 16, "r": 3, "c": "#B98CFF"}])
+    accent = artwork.get("accent") if isinstance(artwork, dict) else None
+    if not isinstance(accent, str) or not COLOR_RE.fullmatch(accent):
+        accent = WHITE
+    channels = tuple(int(accent[i:i+2], 16) / 255 for i in (1, 3, 5))
+    def linear(v):
+        return v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4
+    if sum(w * linear(v) for w, v in zip((.2126, .7152, .0722), channels)) < .175:
+        accent = WHITE
+    mode = s.opt("text_color")
+    colour = (s.color if s.forced or mode == "custom" else WHITE if mode == "white"
+              else s.color if s.palette else accent)
+    elapsed = s.ctx.music_elapsed
+    if elapsed is None:
+        elapsed = s.ctx.elapsed
+        observed = parse_time((track or {}).get("observed_at"))
+        if observed is not None:
+            elapsed = min(elapsed, max(0.0, (s.ctx.now - observed).total_seconds()))
+
+    def text(value, y, height=5, color=MUTED, phase=0):
+        # The physical bitmap fonts are Latin; the web retains the full metadata.
+        value = unicodedata.normalize("NFKD", str(value or "")).encode("ascii", "replace").decode().upper()[:300]
+        font = "5x7" if height == 7 else "3x5"
+        motion = s.opt("text_motion") if s.ctx.animate_clock else "truncate"
+        row_elapsed = max(0.0, elapsed - phase * .7)
+        if motion == "page" and measure(value, font)[0] > 30:
+            pages, chunk = [], ""
+            for char in value:
+                if chunk and measure(chunk + char, font)[0] > 30:
+                    pages.append(chunk)
+                    chunk = ""
+                chunk += char
+            pages.append(chunk)
+            value = pages[int(row_elapsed // 4) % len(pages)]
+        if value:
+            layers.append({"t": "text", "f": font, "s": value, "x": r.x + 34, "y": r.y + y,
+                           "w": 30, "h": height, "a": "l", "clip": True,
+                           "scroll": motion == "scroll", "_elapsed": row_elapsed, **paint(color)})
+
+    if not track:
+        state = source.get("state", "not_configured")
+        first, second = {"not_configured": ("APPLE", "SETUP"), "not_connected": ("APPLE", "CONNECT"),
+                         "empty": ("NO", "HISTORY"), "reconnect": ("APPLE", "RELINK"),
+                         "error": ("MUSIC", "OFFLINE")}.get(state, ("MUSIC", "LOADING"))
+        text(first, 5, color=WHITE)
+        text(second, 15)
+        return layers
+    text(track.get("title") or "UNTITLED", 1, 7, colour)
+    if s.opt("show_artist"):
+        text(track.get("artist"), 11, phase=1)
+    if s.opt("show_album"):
+        text(track.get("album"), 19, phase=2)
+    detail = ""
+    kind = s.opt("detail")
+    duration = track.get("duration_s")
+    if kind == "duration" and isinstance(duration, (int, float)) and math.isfinite(duration) and duration >= 0:
+        minutes, seconds = divmod(int(duration), 60)
+        detail = f"{minutes}:{seconds:02d}"
+    elif kind in ("year", "genre"):
+        detail = track.get("release_year" if kind == "year" else "genre")
+    elif kind == "track" and track.get("track_number"):
+        detail = f"TRK {track['track_number']}"
+    if source.get("error") or source.get("state") in ("error", "reconnect"):
+        detail = "STALE"
+    text(detail, 27, color=colour, phase=3)
+    return layers
+
+
 RENDERERS: dict[str, Callable[[Slot], list[dict]]] = {
+    "music": b_music,
     "clock_design": b_clock_design,
     "time": b_time, "date": b_date, "weekday": b_weekday, "temp": b_temp,
     "weather_icon": b_weather_icon, "rain": b_rain, "sun_time": b_sun_time, "flight": b_flight,
@@ -1297,7 +1385,9 @@ def data_needs(screen: dict) -> set[str]:
             continue
         block = slot.get("block")
         options = slot.get("options") if isinstance(slot.get("options"), dict) else {}
-        if block in ("temp", "weather_icon", "rain", "hourly_graph"):
+        if block == "music":
+            needs.add("music")
+        elif block in ("temp", "weather_icon", "rain", "hourly_graph"):
             needs.add("weather")
         elif block in ("sun_time", "sun_arc"):
             needs.add("sun")

@@ -67,7 +67,7 @@ done
 sudo -v
 printf '\nInstalling Raspberry Pi build packages…\n'
 sudo apt-get update
-sudo apt-get install -y curl git build-essential cmake python3-dev python3-venv python3-setuptools python3-wheel cython3
+sudo apt-get install -y curl git build-essential cmake python3-dev python3-venv python3-setuptools python3-wheel cython3 python3-pil python3-cryptography
 
 if ! id flightboard >/dev/null 2>&1; then
   sudo useradd --system --user-group --home-dir "$STATE_DIR" --shell /usr/sbin/nologin flightboard

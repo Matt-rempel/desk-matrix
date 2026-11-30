@@ -1,0 +1,112 @@
+# Apple Music: album artwork and recently played tracks
+
+Desk Matrix shows a 32×32 album cover on the left and song details on the right
+of the 64×32 panel. Audio continues on your iPhone or Mac; the Pi needs no speakers.
+
+## Setup
+
+1. Run `sh install.sh` on the Pi. It installs `python3-pil` and
+   `python3-cryptography` for both system Python and the display environment,
+   which uses `--system-site-packages`. A phone-only update does not install new
+   system packages: rerun the installer once for this feature.
+2. In your [Apple Developer account](https://developer.apple.com/account/), create
+   a MusicKit-enabled Media identifier and its associated Media Services private
+   key with MusicKit permissions. Download the `.p8` key, record its ten-character
+   **Key ID** and your ten-character **Team ID**, and keep a safe copy. Follow
+   [Apple's key instructions](https://developer.apple.com/help/account/capabilities/create-a-media-identifier-and-private-key/).
+   An unrelated Apple service key is not interchangeable.
+3. Open the Pi's **HTTPS** address in a paired browser. Choose
+   **Device → Music → Open Music settings**, enter the IDs, select the `.p8` file,
+   and save. Never paste the private key into chat or commit it to Git.
+4. Tap **Connect Apple Music**, then **Continue with Apple Music** in the separate
+   connection tab. Apple handles sign-in and consent. Allow pop-ups for the Pi's
+   site if needed. If iPhone Home Screen mode switches to Safari, return to Music
+   settings there and pair Safari if necessary. An active subscription is needed.
+5. Enable **Use Listening History** on each listening device. On iPhone, look under
+   Settings → Apps → Music; on Mac, Music → Settings → General. Use the same account
+   for listening and connection. Check relevant Focus settings if history is missing.
+6. Choose **New screen → Music → Recently played**, customize and save it, then add
+   it to the lineup or use **Show now**. It does not automatically override NHL
+   alerts or other screens.
+
+The Pi verifies the account token before accepting it. Polling then runs without
+an open browser. Actual consent and token provisioning on the owner's HTTPS origin
+still need to be verified during first connection; offline tests cannot prove that.
+
+## History, not live playback
+
+Apple's [recently played tracks API](https://developer.apple.com/documentation/applemusicapi/get-v1-me-recent-played-tracks)
+does not provide an account-wide live playback session. The Pi checks at most once
+every 30 seconds while the player needs a music screen. Apple can delay history
+updates independently. **Test connection** requests a fresh check but respects
+rate-limit backoff. [Tuneshine describes the same limitation](https://links.tuneshine.rocks/help#apple-music).
+
+- Last received artwork stays visible after music stops. No change does not
+  establish pause/stop state; replaying a song may not change the history list.
+- There is no guessed progress bar or playback-start timestamp. Duration is the
+  total track length. **Last checked** means a successful history fetch.
+- Missing connection/history/artwork have placeholders. Brief network failures
+  retain the last good item with **STALE** on the panel and error details in settings.
+- Invalid/expired authorization clears track data and requires reconnect.
+- **Disconnect** removes developer credentials, account token, and personal
+  artwork/history caches from the Pi. It does not cancel your subscription.
+
+A future Mac helper could supply the local Music app's actual playback position
+and pause state. It is not part of this version and would not observe independent
+iPhone playback. Lyrics availability does not provide lyric text, and catalog
+audio variants do not establish the currently playing output format.
+
+## Appearance
+
+Two black gutter columns separate artwork from the 30-pixel text column. Covers
+keep their colours. Choose artwork-accent text with a readability fallback, white,
+or the screen's custom colour. Screen palettes affect text, not the cover. Global
+brightness and night settings still apply.
+
+Hide artist/album rows independently. The bottom detail can show total duration,
+release year, genre, track number or Off. Long text scrolls, pages or truncates.
+Bitmap fonts transliterate accented Latin characters and substitute unsupported
+characters; the web settings retain full names. Web previews and the panel share
+processed pixels and the renderer. Before connection, previews show a setup
+placeholder rather than a fictional song.
+
+## Private state and errors
+
+Private state is under `$FLIGHTBOARD_STATE_DIR/music/`, normally
+`/var/lib/flightboard/music/`, with 0700 directories and atomic 0600 files. Secrets
+do not enter normal settings/library/status/preview responses or application logs.
+Only the authorized connection page receives a short-lived developer token; the
+signing key stays on the Pi. App code does not persist music credentials in browser
+storage. The connection page requests a memory-only mode from Apple's current
+MusicKit v3 SDK and verifies that the SDK actually selected that mode before
+enabling consent. This uses an undocumented SDK option/internal check; if Apple
+changes it, connection stops with a retry message rather than silently persisting
+the token. Pairing reaches the connection
+tab through origin- and window-checked messages, never through a URL.
+
+The main page's strict Content Security Policy stays unchanged. Only the separate
+connection page allows the specific Apple SDK/network/frame hosts. API/image reads
+have socket timeouts and response limits; streamed reads check a deadline. These
+are safeguards, not an absolute end-to-end latency guarantee. Images must come
+directly from permitted HTTPS Apple artwork hosts; redirects are closed unread.
+Unavailable images do not discard track metadata. The artwork cache has at most
+16 entries and a seven-day age limit. HTTP 429 backoff persists across processes
+and restarts. No undocumented OAuth refresh flow is used.
+
+Music is not duplicated into the general persistent `data.json` preview cache.
+Live previews read the dedicated store, so disconnect cannot restore old history
+from that cache. Ordinary live status still includes the current display frame.
+
+## Checks
+
+With Pillow and cryptography installed:
+
+```sh
+python3 -m unittest discover -s . -p 'test_*.py'
+node --test test_web_api.mjs test_music_ui.mjs
+sh -n install.sh
+```
+
+Offline tests use generated keys and synthetic responses/images. Live consent,
+history freshness on iPhone/Mac and physical-panel readability remain account and
+hardware acceptance checks.

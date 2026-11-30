@@ -175,7 +175,7 @@ export function screenMatrix(screen, opts = {}) {
  * editor opts into fresh frames for time and motion effects.
  */
 export function hasLiveClock(screen) {
-  return (screen.slots || []).some(slot => slot.block === 'nhl' || slot.block === 'clock_design'
+  return (screen.slots || []).some(slot => slot.block === 'music' || slot.block === 'nhl' || slot.block === 'clock_design'
     || (slot.block === 'time' && slot.options?.colon_blink === true)
     || (['time', 'world_clock', 'analog_clock'].includes(slot.block) && slot.options?.show_seconds === true));
 }

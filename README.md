@@ -13,6 +13,12 @@ at each time of day.
 The application files and Linux services still use the `flightboard` name so
 existing installations can update without moving settings or changing units.
 
+**Music → Recently played** shows Apple Music album artwork beside song, artist
+and album details. Connect through **Device → Music** using your MusicKit developer
+key and Apple Music authorization. This uses listening history rather than verified
+live playback. Rerun the installer once to add image/signing dependencies; see
+[Apple Music setup and limitations](docs/APPLE_MUSIC.md).
+
 Text screens have independent **Font** and **Size** controls. Choose Standard,
 Block, Outline or Digital, then use **Max** for a clock that fills the panel.
 See [fonts, sizes and existing-screen compatibility](docs/FONTS.md).

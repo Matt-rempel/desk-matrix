@@ -409,10 +409,18 @@ export function render(root, { id, go }) {
       if (family === 'clock' && i === 1 && slot.block === 'progress') skip.push('source');
       const names = Object.keys(meta.options || {}).filter((n) => !skip.includes(n));
       const where = layout?.slots[i]?.where || `Slot ${i + 1}`;
+      const colorField = slotColorField(slot, i, meta);
+      const updateMusicColor = () => {
+        if (slot.block === 'music') colorField.hidden = slot.options.text_color !== 'custom';
+      };
+      updateMusicColor();
       detailsBody.append(h('div', { class: 'detail-group' },
         h('h3', { class: 'detail-title' }, `${meta.name}`, h('span', { class: 'subtle' }, ` · ${where}`)),
-        slotColorField(slot, i, meta),
-        names.length ? optionsForm(slot.block, slot.options, () => refresh(), { skip }) : null));
+        slot.block === 'music' ? h('p', { class: 'card-note music-editor-note' },
+          'Shows recently played tracks from your Apple Music listening history. ',
+          h('a', { href: '#/music' }, 'Open Music settings')) : null,
+        colorField,
+        names.length ? optionsForm(slot.block, slot.options, () => { updateMusicColor(); refresh(); }, { skip }) : null));
     });
     if (detailsSection.el) detailsSection.el.hidden = !detailsBody.childElementCount;
   }
