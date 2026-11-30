@@ -142,6 +142,13 @@ CITIES = {
 
 BLOCKS = {
     "music": _block("Apple Music", "♫", "music", {
+        "artwork_look": {"type": "enum", "default": "original", "label": "Artwork look",
+                         "choices": ["original", "clean", "deep"],
+                         "help": "Clean blacks switches near-black pixels off. Deep contrast darkens shadows further and may hide subtle detail.",
+                         "labels": {"original": "Original", "clean": "Clean blacks", "deep": "Deep contrast"}},
+        "artwork_brightness": {**_int(100, 25, 100), "label": "Artwork brightness",
+                               "control": "range", "step": 5, "unit": "%",
+                               "help": "Dims only the cover. Song text and device brightness stay the same."},
         "show_artist": {**_bool(True), "label": "Show artist"},
         "show_album": {**_bool(True), "label": "Show album"},
         "detail": {"type": "enum", "default": "duration", "label": "Bottom detail",

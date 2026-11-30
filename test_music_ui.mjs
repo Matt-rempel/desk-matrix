@@ -2,6 +2,60 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fromPeer, pairingKey, authorizeToken, musicRequest, appleMusicURL, configureMusicKit, musicFailureMessage, musicPolicyFailure } from './web/music-auth.js';
 
+test('artwork presets and brightness slider edit numeric screen options independently', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { state, normalizeCatalog } = await import('./web/store.js');
+  const { optionsForm } = await import('./web/options.js');
+  const raw = JSON.parse(execFileSync('python3', ['-c',
+    'import json,catalog; print(json.dumps(catalog.catalog_json()))'], { encoding: 'utf8' }));
+  class Element {
+    constructor(tag) { this.tagName = tag; this.children = []; this.attrs = {}; this.events = {}; }
+    setAttribute(name, value) { this.attrs[name] = value; }
+    getAttribute(name) { return this.attrs[name]; }
+    addEventListener(name, fn) { this.events[name] = fn; }
+    append(...children) { this.children.push(...children); }
+    replaceChildren(...children) { this.children = children; }
+    set textContent(value) { this.children = [String(value)]; }
+    get textContent() { return this.children.map(c => c instanceof Element ? c.textContent : c).join(''); }
+  }
+  const originals = ['Node', 'document'].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+  const previousCatalog = state.catalog;
+  Object.defineProperty(globalThis, 'Node', { value: Element, configurable: true });
+  Object.defineProperty(globalThis, 'document', { value: {
+    createElement: tag => new Element(tag), createTextNode: String,
+  }, configurable: true });
+  try {
+    state.catalog = normalizeCatalog(raw);
+    const options = { artwork_look: 'original', artwork_brightness: 100 };
+    let changes = 0;
+    const skip = Object.keys(state.catalog.blockById.get('music').options)
+      .filter(name => !['artwork_look', 'artwork_brightness'].includes(name));
+    const form = optionsForm('music', options, () => { changes++; }, { skip });
+    const walk = el => [el, ...el.children.filter(c => c instanceof Element).flatMap(walk)];
+    const nodes = walk(form);
+    const clean = nodes.find(el => el.tagName === 'button' && el.textContent === 'Clean blacks');
+    clean.events.click();
+    assert.equal(options.artwork_look, 'clean');
+    assert.equal(clean.getAttribute('aria-pressed'), 'true');
+    assert.equal(options.artwork_brightness, 100);
+    const slider = nodes.find(el => el.tagName === 'input' && el.attrs.type === 'range');
+    assert.ok(slider, 'Artwork brightness has a range control');
+    assert.equal(slider.attrs.min, '25');
+    assert.equal(slider.attrs.max, '100');
+    slider.value = '75'; slider.events.input();
+    assert.equal(options.artwork_brightness, 75);
+    assert.equal(options.artwork_look, 'clean');
+    assert.equal(nodes.find(el => el.tagName === 'output').textContent, '75%');
+    assert.equal(changes, 2);
+  } finally {
+    state.catalog = previousCatalog;
+    for (const [name, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete globalThis[name];
+    }
+  }
+});
+
 test('messages must come from the known window on the exact origin', () => {
   const peer = {};
   const origin = 'https://matrix.example';

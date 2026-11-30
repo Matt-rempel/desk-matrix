@@ -85,7 +85,10 @@ export function optionsForm(blockId, options, onChange, cfg = {}) {
         onChange(options);
         if (rerender) draw();
       });
-      if (field) wrap.append(field);
+      if (field) {
+        wrap.append(field);
+        if (spec.help) wrap.append(h('p', { class: 'card-note' }, spec.help));
+      }
     }
   };
   draw();
@@ -111,6 +114,19 @@ function optionField(blockId, name, spec, options, set) {
   if (type === 'int') {
     const min = Number.isFinite(spec.min) ? spec.min : 0;
     const max = Number.isFinite(spec.max) ? spec.max : 999;
+    if (spec.control === 'range') {
+      const id = nextId('opt');
+      const output = h('output', { for: id, class: 'mono-note' }, `${value}${spec.unit || ''}`);
+      const input = h('input', { id, type: 'range', class: 'range', min, max,
+        step: spec.step || 1, value: String(value) });
+      input.addEventListener('input', () => {
+        const next = Number(input.value);
+        output.textContent = `${next}${spec.unit || ''}`;
+        set(next);
+      });
+      return h('div', { class: 'field' },
+        h('label', { class: 'field-label range-field-label', for: id }, label, output), input);
+    }
     return h('div', { class: 'card row' },
       h('div', { class: 'row-text' }, h('div', { class: 'row-title' }, label)),
       stepper({ label, value: Number(value) || min, min, max, onChange: (v) => set(v) }));
