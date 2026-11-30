@@ -21,7 +21,9 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 HISTORY_URL = "https://api.music.apple.com/v1/me/recent/played/tracks?types=songs,library-songs&limit=1"
-POLL_INTERVAL = 30
+POLL_INTERVAL = 5
+# Failed requests must not retry faster just because healthy polling is faster.
+ERROR_RETRY_BASE = 30
 AUTH_RETRY_DELAYS = (0.5, 1.5)
 AUTH_RETRY_MAX = 120
 TIMEOUT = 8
@@ -444,7 +446,7 @@ class Store:
             message = "Apple Music is rate limiting requests. Try again later."
         else:
             failures = min(account.get("failures", 0) + 1, 6)
-            delay = POLL_INTERVAL * 2 ** (failures - 1)
+            delay = ERROR_RETRY_BASE * 2 ** (failures - 1)
             if exc and exc.code == 401:
                 delay = min(delay, AUTH_RETRY_MAX)
             account.update(failures=failures, next_check=now + delay)

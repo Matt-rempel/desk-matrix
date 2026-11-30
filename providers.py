@@ -819,7 +819,7 @@ class Providers:
         lat, lon, tz = self._location()
         if need == "music":
             store = music.Store(self._state_dir or Path(__file__).parent)
-            return need, 30, store.poll, None
+            return need, music.POLL_INTERVAL, store.poll, None
         if need.startswith("nhl:"):
             team = need[4:]
             if team not in nhl.TEAMS:
