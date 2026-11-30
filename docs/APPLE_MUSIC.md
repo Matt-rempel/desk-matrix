@@ -74,8 +74,11 @@ difference, Python runtime/version, and short one-way token/credential fingerpri
 The fingerprints help compare processes; they are not usable credentials.
 
 **Test connection** calls the same history-fetch code as automatic polling but
-skips the ordinary retry wait. It still honors rate-limit deadlines. The separate
-**Test developer token** button checks Apple’s documented `/v1/test` endpoint
+skips the ordinary retry wait. A failed manual test keeps the existing automatic
+retry deadline and failure count, so testing cannot postpone the next background
+check. Account denial still requires reconnection, and rate-limit deadlines still
+apply to all checks. A successful test resumes the normal five-second interval.
+The separate **Test developer token** button checks Apple’s documented `/v1/test` endpoint
 without sending the account token or changing successful history timestamps.
 A rate limit from this test also pauses subsequent Apple requests.
 

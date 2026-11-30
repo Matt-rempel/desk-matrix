@@ -457,12 +457,12 @@ class Store:
             secrets = (token, developer_token, pem, *pem.splitlines())
             track, art_url = _parse_track(body, secrets)
         except _HTTPStatus as exc:
-            self._failed(account, exc, replacing=replacing)
+            self._failed(account, exc, replacing=replacing, reschedule=source != "manual")
         except (OSError, HTTPException, _InvalidResponse, ImportError, KeyError, ValueError) as exc:
             diagnostic_error = ("signing" if not developer_token else
                                 "timeout" if isinstance(exc, TimeoutError) else
                                 "network" if isinstance(exc, (OSError, HTTPException)) else "invalid_response")
-            self._failed(account)
+            self._failed(account, reschedule=source != "manual")
         else:
             checked = time.time()
             if replacing:
@@ -562,7 +562,7 @@ class Store:
             self._record(account, "developer_test", attempts, token, started, error, success=ok)
         return dict(self.diagnostics(), probe={"ok": ok, "status": status, "error": error})
 
-    def _failed(self, account, exc=None, *, replacing=False):
+    def _failed(self, account, exc=None, *, replacing=False, reschedule=True):
         now = time.time()
         account["last_error_http_status"] = exc.code if exc else None
         # Apple distinguishes developer authentication (401) from subscriber
@@ -579,11 +579,14 @@ class Store:
             account["rate_until"] = _retry_deadline(exc.retry_after, now)
             message = "Apple Music is rate limiting requests. Try again later."
         else:
-            failures = min(account.get("failures", 0) + 1, 6)
-            delay = ERROR_RETRY_BASE * 2 ** (failures - 1)
-            if exc and exc.code == 401:
-                delay = min(delay, AUTH_RETRY_MAX)
-            account.update(failures=failures, next_check=now + delay)
+            # A manual test must not postpone the background worker's next try.
+            # Account denial and rate limits above still apply to every source.
+            if reschedule:
+                failures = min(account.get("failures", 0) + 1, 6)
+                delay = ERROR_RETRY_BASE * 2 ** (failures - 1)
+                if exc and exc.code == 401:
+                    delay = min(delay, AUTH_RETRY_MAX)
+                account.update(failures=failures, next_check=now + delay)
             message = "Apple Music could not be reached or returned an invalid response."
             if exc and exc.code == 401:
                 message = "Apple rejected the developer credentials (HTTP 401). "
