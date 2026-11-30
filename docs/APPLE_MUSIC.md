@@ -147,8 +147,31 @@ audio variants do not establish the currently playing output format.
 
 ## Appearance
 
-Two black gutter columns separate artwork from the 30-pixel text column. Covers
-keep their colours. Choose artwork-accent text with a readability fallback, white,
+Two black gutter columns separate artwork from the 30-pixel text column. In
+**Customize → Apple Music**, compare three **Artwork look** treatments:
+
+- **Original**: the existing cover pixels, unchanged. The default for existing and
+  new screens, so you always have a reference.
+- **Clean blacks**: switches pixels with every channel at or below 8/255 fully
+  off, then gently remaps the remaining range. Start here for faintly lit black
+  backgrounds.
+- **Deep contrast**: raises that cutoff to 16/255 and darkens shadows further.
+  This may lose subtle photographic detail.
+
+**Artwork brightness** (25–100%) dims only the cover. Start with Clean blacks at
+100%; compare 75% if bright areas are still too intense. Keep device brightness
+and room lighting constant while testing a dark cover, a colourful cover and a
+light cover. Save separate music screens with different treatments to compare
+them in your lineup. As with other screen edits, save and **Show now** to see the
+chosen treatment on the physical panel.
+
+Adjustments happen after downsampling to 32×32, leaving the source cache intact;
+switching presets does not download the cover again. RGB channels scale together
+to retain their ratios before rounding. Phone previews use the same processed
+pixels, but the final choice needs to be judged on the LEDs. If an exact-zero
+black area still lights up, further black clipping is not the solution.
+
+Choose artwork-accent text with a readability fallback, white,
 or the screen's custom colour. Screen palettes affect text, not the cover. Global
 brightness and night settings still apply.
 

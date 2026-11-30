@@ -8,6 +8,7 @@ import unicodedata
 import zlib
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
+from functools import lru_cache
 from typing import Callable, NamedTuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -1221,6 +1222,26 @@ def b_clock_design(s: Slot) -> list[dict]:
                                 for i, pixel in enumerate(pixels) if any(pixel)]}]
 
 
+@lru_cache(maxsize=16)
+def _music_art_pixels(rgb: str, look: str, brightness: int) -> tuple:
+    """Treat the downsampled art without changing the cached source or text.
+
+    Map each pixel's peak, scaling its channels together to retain their ratios.
+    The small bounded cache keeps this off the per-frame animation hot path.
+    """
+    raw = bytes.fromhex(rgb)
+    pixels = tuple(tuple(raw[i:i + 3]) for i in range(0, len(raw), 3))
+    if look == "original" and brightness == 100:
+        return pixels
+    cutoff, exponent = {"clean": (8, 1.0), "deep": (16, 1.2)}.get(look, (0, 1.0))
+    # Only 256 possible peaks; no per-pixel powers are needed.
+    gains = [0.0 if peak <= cutoff else
+             (255 * ((peak - cutoff) / (255 - cutoff)) ** exponent) / peak * brightness / 100
+             for peak in range(256)]
+    return tuple(tuple(max(0, min(255, round(channel * gains[max(pixel)])))
+                       for channel in pixel) for pixel in pixels)
+
+
 def b_music(s: Slot) -> list[dict]:
     """History observations only: no invented playback state or progress."""
     source = s.source("music") or {}
@@ -1231,9 +1252,9 @@ def b_music(s: Slot) -> list[dict]:
     artwork = (track or {}).get("artwork") or {}
     rgb = artwork.get("rgb") if isinstance(artwork, dict) else None
     if isinstance(rgb, str) and re.fullmatch(r"[0-9a-fA-F]{6144}", rgb):
-        pixels = bytes.fromhex(rgb)
-        layers.append({"t": "pts", "p": [[r.x + i % 32, r.y + i // 32,
-                       tuple(pixels[i * 3:i * 3 + 3])] for i in range(1024)]})
+        pixels = _music_art_pixels(rgb, s.opt("artwork_look"), s.opt("artwork_brightness"))
+        layers.append({"t": "pts", "p": [[r.x + i % 32, r.y + i // 32, pixel]
+                                          for i, pixel in enumerate(pixels)]})
     else:
         # Neutral record sleeve; no copyrighted sample cover passed off as live.
         layers.extend([{"t": "rect", "x": r.x, "y": r.y, "w": 32, "h": 32, "c": "#111118"},

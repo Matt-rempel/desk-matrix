@@ -56,6 +56,75 @@ class MusicScreenTests(unittest.TestCase):
         pixels = blocks.frame(music_screen(), ctx, palette='neon')
         self.assertEqual(pixels[0], (255, 0, 0))
 
+    def test_artwork_controls_round_trip_and_reject_invalid_values(self):
+        screen = music_screen(artwork_look='clean', artwork_brightness=75)
+        clean = {key: value for key, value in screen.items() if key in library.SCREEN_KEYS}
+        clean.update(id='', based_on='music-album')
+        options = library.validate_screen(clean, preview=True)['slots'][0]['options']
+        self.assertEqual(options['artwork_look'], 'clean')
+        self.assertEqual(options['artwork_brightness'], 75)
+        for changes in ({'artwork_look': 'unknown'}, {'artwork_brightness': 24},
+                        {'artwork_brightness': 101}, {'artwork_brightness': True}):
+            with self.subTest(changes=changes):
+                with self.assertRaises(ValueError):
+                    library.validate_options('music', changes)
+
+    def test_original_artwork_preserves_every_colour_and_exact_black(self):
+        source = observation()
+        colours = [(v, 255 - v, v // 2) for v in range(256)]
+        colours[0] = (0, 0, 0)
+        source['track']['artwork']['rgb'] = bytes(c for rgb in colours * 4 for c in rgb).hex()
+        ctx = blocks.RenderContext(data={'music': source})
+        for screen in (music_screen(), music_screen(artwork_look='original', artwork_brightness=100)):
+            frame = blocks.frame(screen, ctx)
+            self.assertEqual([frame[y * 64 + x] for y in range(32) for x in range(32)], colours * 4)
+
+    def test_clean_blacks_switches_near_black_off_but_keeps_saturated_colours(self):
+        source = observation()
+        # First two pixels are at/below the cutoff; pure colours must survive.
+        samples = [(0, 0, 0), (8, 4, 8), (255, 0, 0), (0, 0, 255), (255, 128, 0)]
+        rgb = bytes(c for pixel in samples for c in pixel).hex() + '000000' * (1024 - len(samples))
+        source['track']['artwork']['rgb'] = rgb
+        ctx = blocks.RenderContext(data={'music': source})
+        frame = blocks.frame(music_screen(artwork_look='clean'), ctx)
+        self.assertEqual(frame[:5], [(0, 0, 0), (0, 0, 0), (255, 0, 0), (0, 0, 255), (255, 128, 0)])
+        self.assertEqual(source['track']['artwork']['rgb'], rgb)
+
+    def test_deep_contrast_darkens_shadows_more_than_clean_blacks(self):
+        source = observation()
+        source['track']['artwork']['rgb'] = '101010202020808080ffffff' + '000000' * 1020
+        ctx = blocks.RenderContext(data={'music': source})
+        clean = blocks.frame(music_screen(artwork_look='clean'), ctx)
+        deep = blocks.frame(music_screen(artwork_look='deep'), ctx)
+        self.assertEqual(deep[0], (0, 0, 0))
+        for i in (1, 2):
+            self.assertTrue(0 < deep[i][0] < clean[i][0])
+            self.assertEqual(deep[i][0], deep[i][1])
+            self.assertEqual(deep[i][1], deep[i][2])
+        self.assertEqual(deep[3], (255, 255, 255))
+
+    def test_artwork_brightness_dims_only_art_and_does_not_compound(self):
+        source = observation()
+        source['track']['artwork']['rgb'] = 'c86432' * 1024
+        ctx = blocks.RenderContext(data={'music': source})
+        original = blocks.frame(music_screen(), ctx)
+        for _ in range(2):
+            dimmed = blocks.frame(music_screen(artwork_brightness=50), ctx)
+            self.assertEqual(dimmed[0], (100, 50, 25))
+            self.assertEqual([dimmed[y * 64 + x] for y in range(32) for x in range(32, 64)],
+                             [original[y * 64 + x] for y in range(32) for x in range(32, 64)])
+        self.assertEqual(blocks.frame(music_screen(), ctx), original)
+
+    def test_artwork_shadow_ramp_stays_monotonic_and_bounded(self):
+        source = observation()
+        source['track']['artwork']['rgb'] = bytes(c for v in range(256) for c in (v, v, v)).hex() * 4
+        ctx = blocks.RenderContext(data={'music': source})
+        for look in ('clean', 'deep'):
+            frame = blocks.frame(music_screen(artwork_look=look), ctx)
+            values = [frame[y * 64 + x][0] for y in range(8) for x in range(32)]
+            self.assertEqual(values, sorted(values))
+            self.assertEqual((values[0], values[-1]), (0, 255))
+
     def test_explicit_white_text_works_with_a_selected_screen_palette(self):
         ctx = blocks.RenderContext(data={'music': observation()})
         screen = music_screen(text_color='white')
