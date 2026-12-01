@@ -64,8 +64,8 @@ before saving. See [flight numbers, operating callsigns and lookup states](docs/
 - MicroSD card and a network connection for the Pi
 
 Check the panel's input connector, GPIO wiring, and power polarity with the
-power disconnected. The app defaults to 64×32 geometry and the
-`regular` mapping; configure the Bonnet override below. It does not detect wiring. Use a HUB75 adapter
+power disconnected. The installer configures the display for this exact
+panel and Bonnet (see below). It does not detect wiring. Use a HUB75 adapter
 board if you want a simpler and sturdier connection than individual jumpers.
 The Pi and panel must each have adequate power; do not power the matrix from
 the Pi's GPIO header.
@@ -80,7 +80,7 @@ For a second build, the parts list is:
 | --- | --- |
 | 64×32 P3 HUB75 panel | Confirm 5 V power, a 16-pin HUB75 input, dimensions and mounting holes. The [panel we are evaluating](https://www.alibaba.com/product-introduction/LED-Matrix-Panel-P3-Indoor-HD_1600188215401.html) advertises a data ribbon and panel power harness. |
 | Raspberry Pi Zero 2 W | Choose the **with-header** model, or solder a 40-pin header onto a bare Zero 2 W so the Bonnet can fit. Its Wi-Fi is 2.4 GHz. A used Pi 3 Model B is a larger fallback; that model is already tested with our 32×16 build. |
-| RGB Matrix Bonnet | Provides the 16-pin panel connection, level shifting and panel power terminals. Its GPIO mapping differs from the currently configured `regular` mapping. |
+| RGB Matrix Bonnet | Provides the 16-pin panel connection, level shifting and panel power terminals. `install.sh` configures its GPIO mapping automatically. |
 | Pi power | Separate, reliable 5.1 V / 2.5 A micro-USB supply for a Zero 2 W or Pi 3. |
 | Panel power | Separate, correctly polarized 5 V supply sized for the panel. A 5 V / 4 A, center-positive 5.5×2.1 mm barrel supply fits the Bonnet's DC input; verify the panel's current requirement. |
 | Storage and enclosure | 16 GB or larger microSD card (a spare is fine), plus a printed stand or case and mounting hardware measured after the panel arrives. |
@@ -103,8 +103,9 @@ rewriting the original artwork. The drawing studio supports 14×14 icons,
 `--panel-scale 1` is a compatibility option for older 32×16 hardware: it averages
 each 2×2 group into one physical pixel. Fine text loses detail in that mode.
 
-For a 64×32 panel with an unmodified Adafruit Bonnet, create a systemd override
-with `sudo systemctl edit flightboard.service` after installing this version:
+`install.sh` sets the display up for a 64×32 panel on an unmodified Adafruit
+Bonnet. On a fresh install it writes this systemd override to
+`/etc/systemd/system/flightboard.service.d/override.conf`:
 
 ```ini
 [Service]
@@ -112,12 +113,13 @@ ExecStart=
 ExecStart=/opt/flightboard/.venv/bin/python /opt/flightboard/flightboard.py --panel-scale 2 --mapping adafruit-hat --software-pulse --gpio-slowdown 2
 ```
 
-Set the maximum brightness in settings to 10% for the first test, then run
-`sudo systemctl daemon-reload` and `sudo systemctl restart flightboard.service`.
-This uses the Bonnet's convenience mode, without a soldered PWM jumper. The
-override persists across reboots and service-file updates; future app versions
-must include these hardware options. A normal install defaults to 64×32
-with the `regular` mapping.
+This uses the Bonnet's convenience mode, without a soldered PWM jumper. If an
+override already exists, the installer leaves it alone, so re-running
+`install.sh` keeps any change you made (with `sudo systemctl edit
+flightboard.service`, for example to use the `regular` mapping for a
+different HUB75 adapter). Delete the file and re-run `install.sh` to return to
+the Bonnet default. Without any override, `flightboard.py` itself still
+defaults to 64×32 with the `regular` mapping.
 
 A **Raspberry Pi Pico 2 W with headers is not a drop-in alternative** to a
 Zero 2 W. Pico boards are microcontrollers that do not run Raspberry Pi OS or
