@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import catalog
 import nhl
+import stocks
 from nhl_logos import LOGOS as NHL_LOGOS
 from clock_faces import draw_face
 from airline_logos import LOGOS, airline_for
@@ -1039,6 +1040,127 @@ def b_nhl(s: Slot) -> list[dict]:
     return [T(top, [f"{team} NHL"], s.color), T(bottom, [label], accent)]
 
 
+STOCK_UP, STOCK_DOWN = "#5AE08A", "#FF5A5A"
+
+
+def _stock_color(s: Slot, quote: dict):
+    move = stocks.direction(quote)
+    if s.forced:
+        return s.color if move >= 0 else dim(s.color, .7)
+    if move > 0:
+        return solid(s.opt("up_color") or STOCK_UP)
+    if move < 0:
+        return solid(s.opt("down_color") or STOCK_DOWN)
+    return MUTED
+
+
+def _stock_value(s: Slot, quote: dict, card: bool) -> list[str]:
+    mode = s.opt("change")
+    if mode == "price" and not card:
+        return [stocks.price_text(quote.get("price"))]
+    return stocks.change_texts(quote, "percent" if mode == "price" else mode)
+
+
+def _stock_missing(quote: dict) -> str:
+    error = str(quote.get("error") or "")
+    if "unknown symbol" in error:
+        return "NOT FOUND"
+    return "OFFLINE" if error else "LOADING"
+
+
+def _stock_row(s: Slot, r: Rect, symbol: str, quote: dict, card: bool) -> list[dict]:
+    """Ticker on the left, change (or price) on the right, sharing one text row."""
+    name = stocks.display_name(symbol)
+    if quote.get("price") is None:
+        value, color = [_stock_missing(quote)], dim(s.color)
+    else:
+        value, color = _stock_value(s, quote, card), _stock_color(s, quote)
+    font = "5x7" if r.h >= 7 else "3x5"
+    room = r.w - min(measure(name, font)[0], 24) - 3
+    text = next((v for v in value if measure(v, font)[0] <= room), value[-1])
+    width = min(r.w, measure(text, font)[0] if measure(text, font)[0] <= room else room)
+    if measure(text, font)[0] > room:
+        font = "3x5"
+        width = min(room, measure(text, font)[0])
+    return [T(r.sub(0, 0, r.w - width - 2, r.h), [name, name[:6], name[:4]], s.accent(AMBER), a="l"),
+            T(r.sub(r.w - width, 0, width, r.h), [text], color, f=font, a="r")]
+
+
+def _stock_chart(r: Rect, quote: dict, color) -> list[dict]:
+    """Today's closes against a dotted previous-close line; the line ends at 'now'."""
+    values = [float(v) for v in quote.get("series") or () if isinstance(v, (int, float))
+              and not isinstance(v, bool) and math.isfinite(v)]
+    previous = quote.get("previous_close")
+    if len(values) < 2:
+        return []
+    marks = values + ([float(previous)] if isinstance(previous, (int, float)) and math.isfinite(previous) else [])
+    low, span = min(marks), (max(marks) - min(marks)) or 1.0
+    y_of = lambda v: r.y + r.h - 1 - jround((v - low) / span * (r.h - 1))
+    progress = quote.get("progress")
+    used = r.w if not isinstance(progress, (int, float)) else max(2, min(r.w, jround(progress * r.w)))
+    n = len(values)
+    columns = []
+    for i in range(used):
+        at = i * (n - 1) / max(1, used - 1)
+        k = min(n - 2, int(at))
+        columns.append(y_of(values[k] + (values[k + 1] - values[k]) * (at - k)))
+    layers = []
+    if len(marks) > n:
+        base = y_of(marks[-1])
+        fill = dim(color, .22)
+        layers.append({"t": "pts", "p": [[r.x + i, y, fill] for i, top in enumerate(columns)
+                                          for y in range(min(top, base) + 1, max(top, base))]})
+        layers.append({"t": "pts", "p": [[r.x + i, base, FAINT] for i in range(0, r.w, 2)]})
+    layers += [{"t": "line", "x1": r.x + i - 1, "y1": columns[i - 1], "x2": r.x + i, "y2": columns[i],
+                "c": solid(color)} for i in range(1, used)]
+    return layers
+
+
+def _stock_card(s: Slot, symbol: str, quote: dict) -> list[dict]:
+    r = s.rect
+    layers = _stock_row(s, r.sub(0, 0, r.w, 7), symbol, quote, True)
+    if quote.get("price") is None:
+        return layers
+    status = stocks.quote_status(quote, s.ctx.now)
+    chart = s.opt("show_chart") and len(quote.get("series") or ()) >= 2 and r.h >= 24
+    price_h = 10 if chart else r.h - 9
+    status_w = measure(status, "3x5")[0] if status else 0
+    price = r.sub(0, 9, r.w - (status_w + 2 if status else 0), price_h)
+    layers.append(T(price, [stocks.price_text(quote.get("price"))], s.color, a="l"))
+    if status:
+        layers.append(T(r.sub(r.w - status_w, 9 + price_h - 5, status_w, 5), [status],
+                        s.accent(AMBER) if status == "STALE" else MUTED, f="3x5", a="r"))
+    if chart:
+        layers += _stock_chart(r.sub(0, 21, r.w, r.h - 21), quote, _stock_color(s, quote))
+    return layers
+
+
+def b_stock(s: Slot) -> list[dict]:
+    """A rotating price card with today's chart, or a paged watchlist."""
+    symbols = stocks.followed_symbols(s.options)
+    data = s.source("stocks") or {}
+    quote_of = lambda sym: data.get(sym) if isinstance(data.get(sym), dict) else {}
+    tick = int(max(0.0, s.ctx.elapsed) // stocks.ROTATE_S)
+    r = s.rect
+    if s.opt("view") == "list" and r.h >= 20:
+        rows = max(1, min(stocks.LIST_ROWS, (r.h + 4) // 11))
+        pages = -(-len(symbols) // rows)
+        shown = symbols[(tick % pages) * rows:][:rows]
+        layers = []
+        for i, symbol in enumerate(shown):
+            layers += _stock_row(s, r.sub(0, 1 + i * 11, r.w, 7), symbol, quote_of(symbol), False)
+        if pages > 1:
+            layers.append({"t": "dots", "x": r.x + r.w - pages * 2 + 1, "y": r.y + r.h - 1, "n": pages,
+                           "size": 1, "gap": 1, "on": [int(i == tick % pages) for i in range(pages)],
+                           "c": MUTED, "off": FAINT})
+        return layers
+    symbol = symbols[tick % len(symbols)]
+    quote = quote_of(symbol)
+    if r.h >= 24:
+        return _stock_card(s, symbol, quote)
+    return _stock_row(s, r.sub(0, (r.h - 7) // 2, r.w, 7), symbol, quote, False)
+
+
 def b_spark(s: Slot) -> list[dict]:
     if s.opt("source") == "feed":
         feed = (s.source("feeds") or {}).get(str(s.opt("feed_id") or "")) or {}
@@ -1340,7 +1462,7 @@ RENDERERS: dict[str, Callable[[Slot], list[dict]]] = {
     "weather_icon": b_weather_icon, "rain": b_rain, "sun_time": b_sun_time, "flight": b_flight,
     "plane_count": b_plane_count, "countdown": b_countdown, "timer": b_timer, "text": b_text,
     "progress": b_progress, "spark": b_spark, "icon": b_icon, "art": b_art, "feed": b_feed,
-    "nhl": b_nhl,
+    "nhl": b_nhl, "stock": b_stock,
     "calendar_next": b_calendar, "metar": b_metar, "alert": b_alert, "iss": b_iss, "health": b_health,
     "world_clock": b_world, "analog_clock": b_analog, "fuzzy_time": b_fuzzy, "radar": b_radar, "sun_arc": b_sun_arc,
     "hourly_graph": b_hourly, "habit_week": b_habit, "life": b_life, "fire": b_fire, "none": b_none,
@@ -1444,6 +1566,8 @@ def data_needs(screen: dict) -> set[str]:
                 needs.add(f"metar:{station}")
         elif block == "nhl":
             needs.update(f"nhl:{team}" for team in nhl.followed_teams(options))
+        elif block == "stock":
+            needs.update(f"stock:{symbol}" for symbol in stocks.followed_symbols(options))
         elif block in ("feed", "spark"):
             if block == "spark" and options.get("source", "temp_hourly") != "feed":
                 needs.add("weather")

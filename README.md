@@ -35,6 +35,11 @@ screens for up to 24 hours. Runs continue without the browser and restore normal
 settings at the end. See [Debug flicker](docs/FLICKER_DEBUG.md) for instructions
 and [software research](docs/FLICKER_RESEARCH.md) for causes and limitations.
 
+The **Markets** screens follow up to 12 stocks, indexes, currencies or crypto
+from Yahoo Finance, with no account or API key. **Market** rotates a price card
+with today's chart; **Watchlist** shows three tickers at a time. Closed and
+stale quotes are labelled. See [tickers, labels and data limits](docs/STOCKS.md).
+
 The **NHL scoreboard** screen keeps team logos, scores, shots and the current
 period or intermission visible together. Follow multiple teams with a searchable
 picker in Customize and Live alerts; unique games rotate automatically.

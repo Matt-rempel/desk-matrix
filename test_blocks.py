@@ -236,7 +236,7 @@ class CatalogTests(unittest.TestCase):
     def test_shelves_and_legacy_ids(self):
         shelved = [sid for shelf in catalog.SHELVES for sid in shelf["items"]]
         self.assertEqual([s["id"] for s in catalog.SHELVES],
-                         ["time", "sky", "weather", "sports", "focus", "music", "play", "data", "system"])
+                         ["time", "sky", "weather", "sports", "markets", "focus", "music", "play", "data", "system"])
         self.assertTrue(set(shelved) <= set(catalog.BUILTINS))
         self.assertTrue(PLAN_IDS <= set(shelved))
         self.assertEqual(next(s["items"] for s in catalog.SHELVES if s["id"] == "sports"),
@@ -466,7 +466,9 @@ class DataNeedsTests(unittest.TestCase):
         self.assertEqual(needs("sky-sun"), {"sun"})
         self.assertEqual(needs("sky-iss"), {"iss"})
         self.assertEqual(needs("data-health"), {"health"})
-        self.assertEqual(needs("data-market"), {"feed:feed-market"})
+        self.assertEqual(needs("data-market"), {"stock:^GSPTSE", "stock:^GSPC", "stock:AAPL"})
+        self.assertEqual(data_needs(one("stock", symbols=["shop.to", "SHOP.TO", "bad symbol"])), {"stock:SHOP.TO"})
+        self.assertEqual(data_needs(one("stock")), {"stock:^GSPTSE"})
         follow = one("flight", source="follow", callsign="ac 150")
         self.assertEqual(data_needs(follow), {"aircraft:follow:AC150"})
         mixed = screen("icon2", ("weather_icon", None, {}), ("spark", None, {"source": "feed", "feed_id": "feed-0a1b2c3d"}),

@@ -1,4 +1,4 @@
-"""Background data providers: weather, METAR, ISS, sun, calendar, JSON feeds, health.
+"""Background data providers: weather, METAR, ISS, sun, calendar, JSON feeds, stocks, health.
 
 `Providers.update(needs, feeds)` schedules due fetches on a small thread pool and
 returns immediately; `Providers.snapshot()` returns a thread-safe copy of the last
@@ -26,6 +26,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import nhl
 import music
+import stocks
 
 USER_AGENT = "Flightboard/0.4 personal (desk matrix)"
 MAX_BYTES = 1024 * 1024
@@ -769,6 +770,10 @@ class Providers:
             if team in nhl.TEAMS and isinstance(entry, dict):
                 source = self._source(f"nhl:{team}")
                 source.data = {k: v for k, v in entry.items() if k not in ("error", "updated_at", "age_s")}
+        for symbol, entry in (saved.get("stocks") or {}).items() if isinstance(saved.get("stocks"), dict) else ():
+            if stocks.normalize_symbol(symbol) == symbol and isinstance(entry, dict) and entry.get("price") is not None:
+                self._source(f"stock:{symbol}").data = {
+                    k: v for k, v in entry.items() if k not in ("error", "updated_at", "age_s")}
 
     def _source(self, key: str) -> _Source:
         source = self._sources.get(key)
@@ -828,6 +833,14 @@ class Providers:
             game = previous.data if previous and isinstance(previous.data, dict) else {}
             interval = nhl.poll_interval(game, datetime.fromtimestamp(self._now(), timezone.utc))
             return need, interval, lambda: self._fetch_nhl(team), team
+        if need.startswith("stock:"):
+            symbol = stocks.normalize_symbol(need[6:])
+            if symbol is None or symbol != need[6:]:
+                return None
+            previous = self._sources.get(need)
+            quote = previous.data if previous and isinstance(previous.data, dict) else {}
+            interval = stocks.poll_interval(quote, datetime.fromtimestamp(self._now(), timezone.utc))
+            return need, interval, lambda: self._fetch_stock(symbol), symbol
         if need == "weather":
             url = weather_url(lat, lon, tz)
             return "weather", INTERVALS["weather"], lambda: self._fetch_weather(url), (lat, lon, tz)
@@ -880,6 +893,9 @@ class Providers:
                 return selected
             raise
 
+    def _fetch_stock(self, symbol: str) -> dict:
+        return stocks.fetch_quote(symbol, datetime.fromtimestamp(self._now(), timezone.utc))
+
     def _fetch_calendar(self, url: str, tz_name: str) -> dict:
         return {"events": parse_ics(_get_text(url), _zone(tz_name))}
 
@@ -910,6 +926,9 @@ class Providers:
                     # The first live result must not inherit a five-minute
                     # interval calculated before its state was known.
                     interval = nhl.poll_interval(data, datetime.fromtimestamp(self._now(), timezone.utc))
+                elif source.key.startswith("stock:"):
+                    # Slow down for a closed market, speed up when it opens.
+                    interval = stocks.poll_interval(data, datetime.fromtimestamp(self._now(), timezone.utc))
                 source.next_due = mono + interval
                 self._net_ok_at = mono
                 self._offline_since = None
@@ -984,6 +1003,14 @@ class Providers:
                                    "age_s": max(0, round(now - fetched)) if fetched else None}
         if hockey:
             snap["nhl"] = hockey
+        quotes = {}
+        for key, (data, fetched, error) in sources.items():
+            if key.startswith("stock:"):
+                quotes[key[6:]] = {**(data or {"symbol": key[6:], "price": None}),
+                                   "updated_at": iso_utc(fetched), "error": error,
+                                   "age_s": max(0, round(now - fetched)) if fetched else None}
+        if quotes:
+            snap["stocks"] = quotes
         try:
             snap["sun"] = sun_info(lat, lon, tz, now_dt)
         except (ValueError, OverflowError):
