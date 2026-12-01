@@ -26,6 +26,12 @@ APP_FILES="$APP_FILES deploy-manifest.json"
 WEB_REQUIRED="index.html app.css app.js sw.js manifest.webmanifest offline.html icon-192.png icon-512.png apple-touch-icon.png"
 # The settings page before the screen gallery redesign kept these in $CODE_DIR.
 OBSOLETE_FILES="index.html app.css app.js"
+# Every Desk Matrix kit uses one 64x32 HUB75 panel on an unmodified Adafruit
+# RGB Matrix Bonnet. A fresh install writes this service override; an existing
+# override (for example one from display-tuning.sh hardware-pulse) is kept.
+OVERRIDE_DIR=/etc/systemd/system/flightboard.service.d
+OVERRIDE="$OVERRIDE_DIR/override.conf"
+BONNET_EXEC="/opt/flightboard/.venv/bin/python /opt/flightboard/flightboard.py --panel-scale 2 --mapping adafruit-hat --software-pulse --gpio-slowdown 2"
 
 if [ "${1:-}" = "--no-pairing-link" ] && [ "$#" -eq 1 ]; then
   SHOW_PAIRING=0
@@ -125,6 +131,7 @@ for unit in flightboard.service flightboard-web.service; do
   if [ -f "/etc/systemd/system/$unit" ]; then cp -p "/etc/systemd/system/$unit" "$backup/$unit"; fi
 done
 rollback=1
+override_created=0
 on_exit() {
   result=$1
   trap - EXIT
@@ -151,6 +158,10 @@ on_exit() {
         sudo rm -f "/etc/systemd/system/$unit"
       fi
     done
+    if [ "$override_created" -eq 1 ]; then
+      sudo rm -f "$OVERRIDE"
+      sudo rmdir "$OVERRIDE_DIR" 2>/dev/null || true
+    fi
     sudo systemctl daemon-reload
     for unit in flightboard-web.service flightboard.service; do
       if [ -f "$backup/$unit" ]; then sudo systemctl restart "$unit" || true; fi
@@ -199,6 +210,15 @@ sudo -u flightboard test -r "$CODE_DIR/web/index.html"
 for unit in flightboard.service flightboard-web.service; do
   sudo install -o root -g root -m 0644 "$SOURCE_DIR/$unit" "/etc/systemd/system/$unit"
 done
+if [ -f "$OVERRIDE" ]; then
+  printf '\nKeeping the existing display settings in %s.\n' "$OVERRIDE"
+else
+  printf '\nConfiguring the display for the Adafruit RGB Matrix Bonnet…\n'
+  sudo install -d -o root -g root -m 0755 "$OVERRIDE_DIR"
+  printf '[Service]\nExecStart=\nExecStart=%s\n' "$BONNET_EXEC" | sudo tee "$OVERRIDE" >/dev/null
+  sudo chmod 0644 "$OVERRIDE"
+  override_created=1
+fi
 sudo systemctl daemon-reload
 sudo systemctl enable flightboard.service flightboard-web.service
 sudo systemctl restart flightboard-web.service flightboard.service
