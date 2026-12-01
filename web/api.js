@@ -91,6 +91,7 @@ export const api = {
   flicker: () => request('/api/flicker'),
   flickerAction: (body) => request('/api/flicker', { method: 'POST', body }),
   checkFlight: (callsign) => request('/api/flight-check', { method: 'POST', body: { callsign } }),
+  checkStock: (symbol) => request('/api/stock-check', { method: 'POST', body: { symbol } }),
   nearby: () => request('/api/nearby', { method: 'POST', body: {} }),
   updateStatus: (fresh = false) => request(fresh ? '/api/update?fresh=1' : '/api/update'),
   installUpdate: (version) => request('/api/update', { method: 'POST', body: { version } }),

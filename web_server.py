@@ -23,6 +23,7 @@ import blocks
 import catalog
 import music
 import flicker
+import stocks
 from flight_lookup import normalize_flight, request_flight, request_nearby
 from player import apply_motion
 from library import LIBRARY_PATH, apply_action, load_library, save_library, validate_art, validate_screen
@@ -60,7 +61,7 @@ PWA_FILES = {
     "/icon-512.png": ("icon-512.png", "image/png"),
     "/offline.html": ("offline.html", "text/html; charset=utf-8"),
 }
-POST_ROUTES = ("/api/settings", "/api/display", "/api/library", "/api/preview", "/api/update", "/api/flight-check", "/api/nearby", "/api/flicker", "/api/music")
+POST_ROUTES = ("/api/settings", "/api/display", "/api/library", "/api/preview", "/api/update", "/api/flight-check", "/api/stock-check", "/api/nearby", "/api/flicker", "/api/music")
 
 _catalog_body: bytes | None = None
 _data_cache: dict = {"key": None, "data": None}
@@ -148,7 +149,7 @@ def _merge_data(base: dict, fresh: dict) -> dict:
     for key, value in fresh.items():
         if value is None:
             continue
-        if key in ("feeds", "metar", "nhl") and isinstance(value, dict) and isinstance(base.get(key), dict):
+        if key in ("feeds", "metar", "nhl", "stocks") and isinstance(value, dict) and isinstance(base.get(key), dict):
             base[key] = {**base[key], **value}
         else:
             base[key] = value
@@ -183,6 +184,58 @@ def preview_data() -> dict:
         result = copy.deepcopy(data)
         result["music"] = music.Store(DEFAULT_PATH.parent).status()
         return result
+
+
+STOCK_CHECK_TTL_S = 120
+_stock_checks: dict[str, tuple[float, dict]] = {}
+_stock_lock = threading.Lock()
+
+
+def checked_quotes() -> dict:
+    """Quotes looked up from the editor, so a new ticker previews before the Pi fetches it."""
+    now = time.time()
+    with _stock_lock:
+        for symbol in [k for k, (at, _) in _stock_checks.items() if now - at > 30 * 60]:
+            del _stock_checks[symbol]
+        return {symbol: {**copy.deepcopy(quote), "age_s": round(now - at)}
+                for symbol, (at, quote) in _stock_checks.items()}
+
+
+def _stamp(value) -> float:
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def check_stock(body, fetch=stocks.fetch_quote) -> dict:
+    """POST /api/stock-check: confirm a ticker exists and return its latest quote."""
+    if not isinstance(body, dict) or set(body) != {"symbol"}:
+        raise ValueError("Send only a ticker symbol")
+    symbol = stocks.normalize_symbol(body["symbol"])
+    if symbol is None:
+        raise ValueError("Enter a ticker such as AAPL, SHOP.TO, ^GSPTSE or BTC-USD")
+    now = time.time()
+    with _stock_lock:
+        cached = _stock_checks.get(symbol)
+    if cached and now - cached[0] < STOCK_CHECK_TTL_S:
+        quote = cached[1]
+    else:
+        try:
+            quote = fetch(symbol)
+        except ValueError as exc:
+            if "unknown symbol" in str(exc) or "No data found" in str(exc):
+                return {"symbol": symbol, "state": "not_found"}
+            return {"symbol": symbol, "state": "error"}
+        except Exception:  # noqa: BLE001 - network failures become a retry hint
+            return {"symbol": symbol, "state": "error"}
+        quote = {**quote, "updated_at": datetime.fromtimestamp(now).astimezone().isoformat(), "error": None}
+        with _stock_lock:
+            _stock_checks[symbol] = (now, quote)
+    return {"symbol": symbol, "state": "found", "name": quote.get("name") or symbol,
+            "display": stocks.display_name(symbol), "currency": quote.get("currency") or "",
+            "price": stocks.price_text(quote.get("price")),
+            "change": stocks.change_texts(quote)[0], "market_open": bool(quote.get("market_open"))}
 
 
 def frame_hex(pixels) -> str:
@@ -267,6 +320,13 @@ def render_previews(body, settings, lib: dict) -> list[str]:
     sample = blocks.sample_context()
     zone = ZoneInfo(settings.timezone)
     data = preview_data()
+    quotes = data.get("stocks") if isinstance(data.get("stocks"), dict) else {}
+    for symbol, quote in checked_quotes().items():
+        # Prefer whichever is newer: an editor lookup, or the Pi's own quote.
+        if _stamp(quote.get("updated_at")) >= _stamp((quotes.get(symbol) or {}).get("updated_at")):
+            quotes[symbol] = quote
+    if quotes:
+        data["stocks"] = quotes
     status = recent_status()
     nearby = nearby_results(status)
     if nearby["state"] == "ready":
@@ -468,6 +528,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path == "/api/nearby":
                 self._json(200, check_nearby(data))
+                return
+            if path == "/api/stock-check":
+                self._json(200, check_stock(data))
                 return
             if path == "/api/flight-check":
                 self._json(200, check_flight(data))

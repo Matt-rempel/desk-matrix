@@ -172,6 +172,17 @@ def _nhl_teams(value) -> list[str]:
     return list(value)
 
 
+def _stock_symbols(value) -> list[str]:
+    from stocks import MAX_SYMBOLS, normalize_symbol
+    _check(isinstance(value, list) and 1 <= len(value) <= MAX_SYMBOLS,
+           f"Choose 1 to {MAX_SYMBOLS} tickers")
+    symbols = [normalize_symbol(item) for item in value]
+    bad = next((item for item, symbol in zip(value, symbols) if symbol is None), None)
+    _check(bad is None, f"{str(bad)[:20]!r} is not a valid ticker symbol")
+    _check(len(set(symbols)) == len(symbols), "Tickers must not repeat")
+    return symbols
+
+
 # ---------------------------------------------------------------- screens
 
 def validate_options(block_id: str, options) -> dict:
@@ -202,6 +213,8 @@ def validate_options(block_id: str, options) -> dict:
             clean[name] = value
         elif kind == "teams":
             clean[name] = _nhl_teams(value)
+        elif kind == "symbols":
+            clean[name] = _stock_symbols(value)
         elif kind == "date":
             clean[name] = "" if value == "" else _date(value, label)
         elif kind == "color":

@@ -6,6 +6,7 @@ import copy
 
 from render import ICONS, WIDTH, HEIGHT, FONT_FAMILIES, FONT_SIZES, LEGACY_FONT_SETTINGS, rasterize, to_hex
 from nhl import TEAMS, TEAM_NAMES
+import stocks
 from nhl_logos import LOGOS as NHL_LOGOS
 from clock_faces import DESIGN_NAMES, LEGACY_TRACKER_UNITS
 from airline_logos import AIRLINES
@@ -225,6 +226,19 @@ BLOCKS = {
         "display": {"type": "enum", "default": "logos", "hidden": True, "choices": ["logos"]},
         "show_shots": {"type": "bool", "default": True, "label": "Show shots"},
         "accent": _color()}, 32, 16, ["nhl"]),
+    "stock": _block("Stocks", "▲1.2%", "data", {
+        "symbols": {"type": "symbols", "default": list(stocks.DEFAULT_SYMBOLS), "label": "Tickers",
+                    "max": stocks.MAX_SYMBOLS},
+        "view": {"type": "enum", "default": "card", "label": "Layout", "choices": ["card", "list"],
+                 "labels": {"card": "One at a time", "list": "Watchlist"},
+                 "help": "One at a time shows price and today's chart, rotating every 8 seconds. Watchlist shows three tickers per page."},
+        "change": {"type": "enum", "default": "percent", "label": "Show", "choices": ["percent", "amount", "price"],
+                   "labels": {"percent": "% change", "amount": "$ change", "price": "Price"},
+                   "help": "One at a time always shows the price; Price shows the % change beside it."},
+        "show_chart": {"type": "bool", "default": True, "label": "Today's chart"},
+        "up_color": {**_color(), "label": "Up color"},
+        "down_color": {**_color(), "label": "Down color"},
+        "accent": {**_color(), "label": "Ticker color"}}, 32, 9, ["stocks"]),
     "calendar_next": _block("Next event", "9:30", "focus", {
         "field": _enum("title", "time", "title"), "h24": _bool(False),
         "accent": _color()}, 11, 5, ["calendar"]),
@@ -373,8 +387,12 @@ BUILTIN_SCREENS = [
         _slot("feed", INK, feed_id=SAMPLE_FEEDS["music"], label="NOW", icon="note",
               accent=MUTED, icon_color="#B98CFF")], "play", "From your speaker", "JSON feed"),
     _screen("data-market", "Market", "full", [
-        _slot("feed", "#5AE08A", feed_id=SAMPLE_FEEDS["market"], label="TSX", accent=INK)],
-        "data", "Index · sparkline", "JSON feed"),
+        _slot("stock", INK, symbols=["^GSPTSE", "^GSPC", "AAPL"], view="card", accent=AMBER)],
+        "markets", "Price · change · today's chart", "Yahoo Finance"),
+    _screen("market-watchlist", "Watchlist", "full", [
+        _slot("stock", INK, symbols=["^GSPTSE", "^GSPC", "AAPL", "SHOP.TO", "BTC-USD", "USDCAD=X"],
+              view="list", accent=AMBER)],
+        "markets", "Three tickers at a glance", "Yahoo Finance"),
     _screen("data-score", "NHL scoreboard", "full", [
         _slot("nhl", INK, team="CGY", display="logos", show_shots=True, accent=AMBER)],
         "sports", "Team logos · score · period · shots", "NHL"),
@@ -447,6 +465,9 @@ SHELVES = [
     {"id": "sports", "title": "Sports", "source": "NHL",
      "blurb": "Follow a team and catch the next game, live score, or final.",
      "items": ["nhl-scoreboard"]},
+    {"id": "markets", "title": "Markets", "source": "Yahoo Finance",
+     "blurb": "Stocks, indexes, currencies and crypto. Quotes may be delayed.",
+     "items": ["data-market", "market-watchlist"]},
     {"id": "focus", "title": "Focus", "source": "Offline",
      "blurb": "Timers and countdowns you start from your phone.",
      "items": ["focus-pomodoro", "focus-countdown", "focus-streak", "focus-nextup"]},
@@ -457,7 +478,7 @@ SHELVES = [
      "items": ["play-message", "play-pet", "play-life", "play-fire", "play-music"]},
     {"id": "data", "title": "Data", "source": "Needs a feed",
      "blurb": "Numbers that change during the day.",
-     "items": ["data-market", "data-transit", "data-health"]},
+     "items": ["data-transit", "data-health"]},
     {"id": "system", "title": "Pi alerts", "source": "On the Pi",
      "blurb": "Shown by Lineup › Pi alerts when the Pi needs attention.",
      "items": ["sys-hot", "sys-power", "sys-offline", "sys-disk"]},
@@ -500,6 +521,16 @@ def _heart_art() -> dict:
 BUILTIN_ART = {art["id"]: art for art in (_pet_art(), _heart_art())}
 
 SAMPLE_NOW = "2026-10-09T10:24:00-06:00"
+
+
+def _sample_quote(symbol, name, currency, price, previous, series) -> dict:
+    """A mid-morning quote on the sample Friday (session 13:30–20:00 UTC)."""
+    return {"symbol": symbol, "name": name, "currency": currency, "price": price,
+            "previous_close": previous, "change": price - previous,
+            "change_pct": (price - previous) / previous * 100, "series": series,
+            "progress": 0.45, "market_open": True, "market_time": "2026-10-09T16:20:00Z",
+            "session_start": "2026-10-09T13:30:00Z", "session_end": "2026-10-09T20:00:00Z",
+            "updated_at": "2026-10-09T16:23:00Z", "error": None, "age_s": 60}
 SAMPLE_DATA = {
     "weather": {"temp_c": 14.0, "high_c": 18.0, "low_c": 6.0, "code": "sun",
                 "hourly_c": [8.0, 9.0, 11.0, 13.0, 14.0, 15.0, 15.0, 14.0, 12.0, 10.0, 9.0, 8.0],
@@ -528,6 +559,23 @@ SAMPLE_DATA = {
                     "home_shots": 24, "away_shots": 20,
                     "clock": "12:34", "start": "2026-10-09T15:00:00Z",
                     "updated_at": "2026-10-09T16:24:00Z", "error": None}},
+    "stocks": {
+        "^GSPTSE": _sample_quote("^GSPTSE", "S&P/TSX Composite index", "CAD", 29512.4, 29276.1, [
+            29276, 29301, 29288, 29340, 29372, 29351, 29330, 29364, 29410, 29436, 29420, 29398,
+            29425, 29461, 29448, 29479, 29466, 29450, 29472, 29495, 29512]),
+        "^GSPC": _sample_quote("^GSPC", "S&P 500", "USD", 6838.2, 6851.9, [
+            6851, 6862, 6858, 6847, 6840, 6836, 6844, 6849, 6841, 6830, 6826, 6833, 6829,
+            6835, 6841, 6838]),
+        "AAPL": _sample_quote("AAPL", "Apple Inc.", "USD", 354.0, 358.54, [
+            359.1, 357.9, 357.2, 356.4, 356.0, 355.8, 356.1, 355.2, 354.9, 355.1, 354.6, 354.2,
+            354.5, 354.0]),
+        "SHOP.TO": _sample_quote("SHOP.TO", "Shopify Inc.", "CAD", 218.35, 213.9, [
+            213.9, 214.6, 215.2, 216.0, 215.7, 216.9, 217.4, 218.0, 217.6, 218.35]),
+        "BTC-USD": _sample_quote("BTC-USD", "Bitcoin USD", "USD", 91234.0, 92410.0, [
+            92410, 92210, 91980, 92105, 91840, 91620, 91790, 91500, 91380, 91234]),
+        "USDCAD=X": _sample_quote("USDCAD=X", "USD/CAD", "CAD", 1.3962, 1.3951, [
+            1.3951, 1.3955, 1.3949, 1.3958, 1.3962]),
+    },
     "health": {"cpu_temp_c": 48.0, "net_ok": True, "feed_age_s": 6, "under_voltage": False,
                "throttled": False, "disk_free_pct": 62.0, "offline_s": 0},
     "aircraft": {

@@ -6,6 +6,7 @@ import { api } from './api.js';
 import { nearbyPicker } from './nearby.js';
 import { fontControls } from './fonts.js';
 import { teamPicker, followedTeams } from './nhl-teams.js';
+import { tickerPicker, followedSymbols } from './stocks.js';
 import { flightIdentity, airlineFor } from './airlines.js';
 
 const FALLBACK_COLORS = [
@@ -52,6 +53,7 @@ export function optionVisible(blockId, name, options) {
     if (name === 'animate') return ['platform', 'station', 'orbit', 'tracker', 'clockwork', 'minute_runner'].includes(design);
   }
   if (name === 'callsign') return options.source === 'follow';
+  if (blockId === 'stock' && name === 'show_chart') return (options.view || 'card') === 'card';
   if (name === 'feed_id' && 'source' in options) return options.source === 'feed';
   return true;
 }
@@ -108,6 +110,10 @@ function optionField(blockId, name, spec, options, set) {
     h('p', { class: 'card-note' }, 'Live games first. Multiple games rotate every 10 seconds.'));
   }
 
+  if (type === 'symbols') {
+    return tickerPicker({ value: followedSymbols(options), onChange: (symbols) => set(symbols) });
+  }
+
   if (type === 'bool') {
     return h('div', { class: 'card card-rows' }, toggleRow({ title: label, pressed: !!value, onChange: (v) => set(v) }));
   }
@@ -134,7 +140,7 @@ function optionField(blockId, name, spec, options, set) {
   if (type === 'enum' || (blockId === 'icon' && name === 'name')) {
     let choices = spec.choices || [];
     if (!choices.length && name === 'name') choices = state.catalog?.icons || [];
-    const reflow = name === 'source' || name === 'display' || name === 'design' || name === 'track_unit';
+    const reflow = name === 'view' || name === 'source' || name === 'display' || name === 'design' || name === 'track_unit';
     // Long lists (world clock cities) read better as a dropdown with full names.
     if (choices.length > 12 || spec.control === 'select') {
       const id = nextId('opt');
