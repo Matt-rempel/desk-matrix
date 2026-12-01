@@ -94,7 +94,7 @@ export function render(root) {
     observations.replaceChildren(...(data.notes||[]).slice(-8).reverse().map(n=>h('p',{class:'card-note'},`${date(n.at)} · ${n.profile_id||'Run'} · ${n.screen_id||''} · ${n.rating}: ${n.text}`)));
     const driver=live.driver||{}, effective=driver.effective||{}, metrics=live.metrics||{};
     details.replaceChildren(h('h2',{class:'row-title strong'},'Applied settings & measurements'),
-      h('p',{class:'card-note'}, `Mapping: ${driver.mapping||'unknown'} · ${driver.software_pulse?'software pulse':'pulse mode not reported'} · App limit: ${live.app_fps_limit||20} FPS`),
+      h('p',{class:'card-note'}, `Mapping: ${driver.mapping||'unknown'} · ${driver.software_pulse?(driver.audio_loaded&&driver.hardware_pulse_capable?'software pulse (onboard audio is still on)':'software pulse'):driver.software_pulse===false?'hardware pulse':'pulse mode not reported'}${driver.isolated_core==null?'':driver.isolated_core?' · refresh core reserved':' · refresh core shared'} · App limit: ${live.app_fps_limit||20} FPS`),
       h('dl',{class:'flicker-metrics'}, ...[
         ['GPIO slowdown',effective.gpio_slowdown],['PWM bits',effective.pwm_bits],['Dither bits',effective.pwm_dither_bits],
         ['Shortest pulse',effective.pwm_lsb_nanoseconds==null?'—':`${effective.pwm_lsb_nanoseconds} ns`],

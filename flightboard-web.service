@@ -11,6 +11,8 @@ WorkingDirectory=/opt/flightboard
 Environment=FLIGHTBOARD_STATE_DIR=/var/lib/flightboard
 Environment=FLIGHTBOARD_BIND_HOST=127.0.0.1
 ExecStart=/usr/bin/python3 /opt/flightboard/web_server.py
+# Core 3 belongs to the matrix refresh thread of flightboard.service.
+CPUAffinity=0-2
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true

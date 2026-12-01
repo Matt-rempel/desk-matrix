@@ -92,7 +92,7 @@ class FlickerRuntimeTest(unittest.TestCase):
         original_read=Path.read_text
         def read(path,*args,**kwargs):
             return '' if str(path)=='/proc/modules' else original_read(path,*args,**kwargs)
-        with patch.object(Path,'read_text',read),patch.dict('sys.modules',{'rgbmatrix':driver}),patch.object(app,'STATE_DIR',self.root),patch.object(app,'configured',return_value=Settings()),patch.object(app.signal,'signal'),patch.object(app,'run',return_value=0):
+        with patch.object(Path,'read_text',read),patch.dict('sys.modules',{'rgbmatrix':driver}),patch.object(app,'STATE_DIR',self.root),patch.object(app,'configured',return_value=Settings()),patch.object(app.signal,'signal'),patch.object(app,'leave_refresh_core'),patch.object(app,'run',return_value=0):
             with self.assertRaises(RuntimeError):app.main(['--gpio-slowdown','2','--software-pulse'])
             self.assertEqual(app.main(['--gpio-slowdown','2','--software-pulse']),0)
         self.assertEqual(calls,[3,2])

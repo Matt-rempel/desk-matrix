@@ -4,6 +4,76 @@ Research and read-only driver capability check: **3 November 2026**.
 
 This investigation concerns random pixels or rows flashing **when viewed directly**, not just dark bands in a phone photo. The current setup is one native 64 × 32 HUB75 panel on a Raspberry Pi with an Adafruit single-output RGB Matrix Bonnet.
 
+## Root cause and fix (1 December 2026)
+
+A second pass read the pinned driver source (`rpi-rgb-led-matrix` at
+`51d3231`) instead of only its options. It was not measured on the panel; the
+conclusion rests on the code and on upstream's own statement about this board.
+
+**The flashes are the Pi mistiming the panel's output-enable pulse.** A HUB75
+panel is lit one row at a time, one bit plane at a time. How long output-enable
+stays low sets how bright that plane is. The stock Bonnet wires output-enable to
+GPIO4, which the Pi's PWM hardware cannot drive, so `lib/gpio.cc` times each
+pulse in the refresh thread (`TimerBasedPinPulser`). Two things go wrong there:
+
+- **Long planes are timed with `nanosleep`.** On a Pi 3 or Zero 2 W, any pulse
+  longer than 52 µs sleeps and then busy-waits the remainder. With the default
+  130 ns base pulse and 11 bits, that is the top two planes (66.6 µs and
+  133 µs), which carry three quarters of the light. If the kernel wakes the
+  thread late, the driver's own comment is "darn, missed it": the row stays
+  lit too long. That is a **row flashing brighter**.
+- **Short planes are busy-waited, but an interrupt still stretches them.** A
+  130 ns pulse that absorbs a 20 µs interrupt is about 150 times too long, so
+  the dim pixels of one row jump in brightness. That is **random pixels
+  flashing**, and it is why dim colors and gradients show it most.
+
+Upstream says the same in its Limitations section: with the Adafruit
+HAT/Bonnet in the default configuration "you'll see random brightness
+glitches. I strongly suggest to do the aforementioned hardware mod."
+
+With hardware pulses the PWM peripheral ends each pulse at the exact time no
+matter what the CPU is doing. A late thread then only delays the next row
+slightly, which is invisible.
+
+### Why the earlier software trials could not cure it
+
+| Trial | What it actually changes | Effect on mistimed pulses |
+| --- | --- | --- |
+| GPIO slowdown 3–8 | Data and clock edges while a row is shifted in | None. It targets static-like sparkle from marginal signals, a different fault. |
+| PWM depth 9, 7, 5 | Drops the *shortest* planes (`start_bit = 11 − pwm_bits`) | The two sleep-timed planes remain. |
+| Longer pulse 180–300 ns | Lengthens every plane | From 240 ns up, a third plane becomes sleep-timed. Likely worse. |
+| Refresh cap | Adds a wait at the end of each frame | None on pulse length. |
+| App FPS, pause polling, freeze | Less competing work from this app | Fewer late wake-ups, but the kernel, Wi-Fi, Tailscale and interrupts remain. |
+| Dither 2 bits | Top plane becomes 33 µs | The only profile where no pulse sleeps. Interrupts still stretch pulses. Worth one run as a no-solder data point. |
+
+So the diagnostics page was comparing settings that mostly cannot reach the
+fault. That matches the inconclusive results.
+
+### Fixes, in order of value
+
+1. **Hardware pulses: solder GPIO4 to GPIO18 on the Bonnet**, then use
+   `--mapping adafruit-hat-pwm` without `--software-pulse` and switch onboard
+   audio off (`snd_bcm2835` owns the PWM hardware; this app falls back to
+   software pulses while it is loaded). `sh display-tuning.sh hardware-pulse
+   --jumper-soldered` applies the software half. This is the fix upstream and
+   Adafruit both name. The bridge is harmless in the old mode, so it can be
+   reverted in software.
+2. **Reserve core 3** with `sh display-tuning.sh reserve-core` (upstream's
+   `isolcpus=domain,managed_irq,3 nohz_full=3 rcu_nocbs=3 irqaffinity=0,1,2`).
+   The driver prints this suggestion at every start. It helps in both pulse
+   modes and needs no hardware, but it is a partial fix on its own.
+3. **Keep this app off core 3.** `flightboard.py` now moves its rendering and
+   provider threads to the other cores after the driver starts, and the web
+   service runs with `CPUAffinity=0-2`. Free, automatic, and partial.
+4. Upstream's optimized kernel is the remaining software step if a reserved
+   core plus hardware pulses still shows occasional flicker.
+
+A panel that still sparkles in fixed places after the jumper points at signal
+or power instead: confirm 5 V at the panel terminals under load, keep the
+ribbon short, then try GPIO slowdown 3–4. An ESP32 or Matrix Portal avoids the
+whole class because its pulses are always hardware-timed; that is a rebuild,
+not a repair.
+
 ## What we know about this installation
 
 The parent agent read the service configuration: `--panel-scale 2 --mapping adafruit-hat --software-pulse --gpio-slowdown 2`. The CPU governor was already `performance`; `vcgencmd get_throttled` reported `0x0`; onboard `snd_bcm2835` was loaded. These are observations at the time of the investigation, not guarantees about future operation.

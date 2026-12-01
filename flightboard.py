@@ -881,6 +881,62 @@ def run(matrix, args, *, stop_after: int | None = None, stop_event: threading.Ev
     return 0
 
 
+# The matrix driver pins its refresh thread to this core (lib/led-matrix.cc).
+REFRESH_CORE = 3
+# Mappings whose output-enable pin is one the Pi's PWM hardware can pulse.
+# An unmodified Adafruit HAT/Bonnet ("adafruit-hat") is not one of them.
+HARDWARE_PULSE_MAPPINGS = frozenset({"regular", "regular-pi1", "adafruit-hat-pwm", "compute-module"})
+
+
+def core_isolated(text: str, core: int = REFRESH_CORE) -> bool:
+    """Whether a kernel CPU list such as "3" or "0,2-3" contains `core`."""
+    for part in text.strip().split(","):
+        low, _, high = part.partition("-")
+        try:
+            if int(low) <= core <= int(high or low):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def display_timing(mapping: str, software_pulse: bool, modules: str, isolated: str) -> dict:
+    """How panel pulses are timed, for logs and the flicker diagnostics page.
+
+    Software-timed pulses stretch whenever Linux interrupts the refresh thread,
+    which is seen as random rows or dim pixels flashing. The audio module owns
+    the PWM hardware, so the driver cannot use hardware pulses while it is loaded.
+    """
+    audio_loaded = "snd_bcm2835 " in modules
+    capable = mapping in HARDWARE_PULSE_MAPPINGS
+    return {"mapping": mapping, "audio_loaded": audio_loaded, "hardware_pulse_capable": capable,
+            "software_pulse": bool(software_pulse or audio_loaded or not capable),
+            "isolated_core": core_isolated(isolated)}
+
+
+def leave_refresh_core(core: int = REFRESH_CORE) -> bool:
+    """Keep this thread, and every thread it starts later, off the refresh core.
+
+    Call after RGBMatrix() has started its refresh thread: that thread keeps
+    its own pinning, while rendering and provider threads stop competing with it.
+    """
+    try:
+        allowed = os.sched_getaffinity(0)
+        if core not in allowed or len(allowed) < 2:
+            return False
+        os.sched_setaffinity(0, allowed - {core})
+        return True
+    except (AttributeError, OSError):
+        return False
+
+
+def _read_text(path: str) -> str:
+    try:
+        return Path(path).read_text()
+    except OSError:
+        return ""
+
+
 def main(argv=None) -> int:
     args = parse_args(argv)
     try:
@@ -905,10 +961,15 @@ def main(argv=None) -> int:
     options.brightness = effective_brightness(settings)
     options.drop_priv_user = "flightboard"
     options.drop_priv_group = "flightboard"
-    sound_module_loaded = "snd_bcm2835 " in Path("/proc/modules").read_text()
+    timing = display_timing(args.mapping, args.software_pulse, Path("/proc/modules").read_text(),
+                            _read_text("/sys/devices/system/cpu/isolated"))
+    sound_module_loaded = timing["audio_loaded"]
     options.disable_hardware_pulsing = args.software_pulse or sound_module_loaded
     if sound_module_loaded and not args.software_pulse:
         print("Onboard audio is loaded; using software pulse timing", file=sys.stderr, flush=True)
+    if timing["software_pulse"]:
+        print("Panel pulses are software-timed, which can flash random rows or pixels. "
+              "See docs/FLICKER_RESEARCH.md for the hardware pulse fix.", file=sys.stderr, flush=True)
     debug_store = flicker.Store(STATE_DIR)
     trial = debug_store.startup()
     baseline = {key: getattr(options, key) for key in flicker.DRIVER_KEYS if hasattr(options, key)}
@@ -919,10 +980,11 @@ def main(argv=None) -> int:
         setattr(options, key, value)
     args._flicker_target = trial["target"] if trial else "normal"
     args._flicker_restart_supported = bool(os.environ.get("INVOCATION_ID"))
-    args._flicker_driver = {"baseline": baseline, "effective": effective, "mapping": args.mapping,
-                            "software_pulse": bool(options.disable_hardware_pulsing),
-                            "audio_loaded": sound_module_loaded}
+    args._flicker_driver = {"baseline": baseline, "effective": effective, **timing}
     matrix = RGBMatrix(options=options)
+    # The refresh thread now exists and is pinned by the driver. Move everything
+    # else off its core unless the kernel already reserves it (isolcpus=3).
+    leave_refresh_core()
     stop_event = threading.Event()
 
     def stop(_signum, _frame):
