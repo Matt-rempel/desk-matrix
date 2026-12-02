@@ -4,6 +4,12 @@ Compare software settings on the physical matrix, particularly random pixels or
 rows flashing. Open **Device → Display diagnostics → Open flicker tests**.
 The Pi schedules the run; closing your phone or browser does not stop it.
 
+> **Update, 1 December 2026:** the likely cause is software-timed pulses on the
+> unmodified Bonnet, which most profiles below cannot change. Read
+> [Root cause and fix](FLICKER_RESEARCH.md#root-cause-and-fix-1-december-2026)
+> first. *Applied settings* on the test page shows whether the display is using
+> software or hardware pulses and whether its refresh core is reserved.
+
 This mode tests hypotheses. It does not claim to detect or fix physical flashes.
 The web preview shows intended pixels, so a clean preview cannot prove that the
 physical panel is clean. [Research and primary sources](FLICKER_RESEARCH.md)

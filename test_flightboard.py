@@ -344,6 +344,34 @@ class PanelOutputTests(unittest.TestCase):
         self.assertEqual(canvas.pixels[(0, 0)], (32, 0, 0))
         self.assertEqual(app.parse_args([]).panel_scale, 2)
 
+    def test_display_timing_names_software_pulses_and_reserved_core(self):
+        stock = app.display_timing("adafruit-hat", True, "", "\n")
+        self.assertTrue(stock["software_pulse"])
+        self.assertFalse(stock["hardware_pulse_capable"] or stock["isolated_core"])
+        # The stock Bonnet mapping cannot use hardware pulses even without the flag.
+        self.assertTrue(app.display_timing("adafruit-hat", False, "", "")["software_pulse"])
+        modded = app.display_timing("adafruit-hat-pwm", False, "snd_hda 1 0\n", "3\n")
+        self.assertFalse(modded["software_pulse"])
+        self.assertTrue(modded["hardware_pulse_capable"] and modded["isolated_core"])
+        # Onboard audio owns the PWM hardware, so the jumper alone is not enough.
+        audio = app.display_timing("adafruit-hat-pwm", False, "snd_bcm2835 24576 0 - Live\n", "2-3")
+        self.assertTrue(audio["software_pulse"] and audio["audio_loaded"] and audio["isolated_core"])
+        for text, expected in (("", False), ("0-2", False), ("13", False), ("3", True), ("1,3", True), ("x,2-3", True)):
+            self.assertEqual(app.core_isolated(text), expected, text)
+
+    def test_leave_refresh_core_keeps_other_threads_off_the_refresh_core(self):
+        with patch("flightboard.os.sched_getaffinity", return_value={0, 1, 2, 3}, create=True), \
+                patch("flightboard.os.sched_setaffinity", create=True) as pin:
+            self.assertTrue(app.leave_refresh_core())
+        pin.assert_called_once_with(0, {0, 1, 2})
+        for allowed in ({0, 1, 2}, {3}):  # already isolated, or nowhere else to go
+            with patch("flightboard.os.sched_getaffinity", return_value=allowed, create=True), \
+                    patch("flightboard.os.sched_setaffinity", create=True) as pin:
+                self.assertFalse(app.leave_refresh_core())
+            pin.assert_not_called()
+        with patch("flightboard.os.sched_getaffinity", side_effect=OSError, create=True):
+            self.assertFalse(app.leave_refresh_core())
+
     def test_main_sets_bonnet_geometry_and_timing(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
@@ -352,9 +380,14 @@ class PanelOutputTests(unittest.TestCase):
         with patch.dict("sys.modules", {"rgbmatrix": driver}), \
                 patch("flightboard.configured", return_value=Settings(brightness=10)), \
                 patch.object(Path, "read_text", return_value=""), \
-                patch("flightboard.signal.signal"), patch("flightboard.run", return_value=0):
+                patch("flightboard.leave_refresh_core") as leave, \
+                patch("flightboard.signal.signal"), patch("flightboard.run", return_value=0) as run:
             self.assertEqual(app.main(["--panel-scale", "2", "--mapping", "adafruit-hat",
                                        "--software-pulse", "--gpio-slowdown", "2"]), 0)
+        leave.assert_called_once_with()
+        reported = run.call_args.args[1]._flicker_driver
+        self.assertEqual((reported["mapping"], reported["software_pulse"], reported["isolated_core"]),
+                         ("adafruit-hat", True, False))
         self.assertEqual((options.cols, options.rows), (64, 32))
         self.assertEqual(options.hardware_mapping, "adafruit-hat")
         self.assertTrue(options.disable_hardware_pulsing)

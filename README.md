@@ -126,6 +126,43 @@ different HUB75 adapter). Delete the file and re-run `install.sh` to return to
 the Bonnet default. Without any override, `flightboard.py` itself still
 defaults to 64×32 with the `regular` mapping.
 
+### Fixing flicker (random rows or pixels flashing)
+
+In convenience mode the Pi times every panel pulse in software, so a pulse
+stretches whenever Linux interrupts the refresh thread. The matrix driver's
+own README says to expect "random brightness glitches" from an unmodified
+Bonnet. [Flicker research](docs/FLICKER_RESEARCH.md) has the full analysis.
+There are two fixes, and they stack:
+
+1. **Reserve a CPU core for the display** (no hardware change, one reboot):
+
+   ```sh
+   cd ~/desk-matrix && git pull --ff-only
+   sh display-tuning.sh reserve-core
+   sudo reboot
+   ```
+
+   This reduces the flashes. It does not remove them.
+
+2. **Switch to hardware-timed pulses** (one soldered wire). Solder a short
+   wire between **GPIO4** and **GPIO18** on the Bonnet, as shown in
+   [Adafruit's guide](https://learn.adafruit.com/adafruit-rgb-matrix-bonnet-for-raspberry-pi?view=all)
+   and the [driver README](https://github.com/hzeller/rpi-rgb-led-matrix#improving-flicker-hardware-patch).
+   Then run:
+
+   ```sh
+   sh display-tuning.sh hardware-pulse --jumper-soldered
+   sudo reboot
+   ```
+
+   The script switches the service override to `--mapping adafruit-hat-pwm`
+   without `--software-pulse`, and turns onboard audio off, because the audio
+   driver uses the same PWM hardware. A jumpered Bonnet still works in the old
+   mode: `sh display-tuning.sh software-pulse` returns to it.
+
+`sh display-tuning.sh status` reports both settings. So does **Device →
+Display diagnostics → Open flicker tests**, under *Applied settings*.
+
 A **Raspberry Pi Pico 2 W with headers is not a drop-in alternative** to a
 Zero 2 W. Pico boards are microcontrollers that do not run Raspberry Pi OS or
 use a microSD card, while this application requires Linux, Python packages,
@@ -250,10 +287,11 @@ To retrieve a lost pairing key **on the Pi**, use
 readable only by the service account and root. A paired browser stores it in
 its local site data until you choose **Forget this browser** or clear that data.
 
-For smoother matrix timing, disable onboard audio with
-`dtparam=audio=off` in `/boot/firmware/config.txt`, then reboot. The display
-falls back to software pulse timing when the Pi's sound module is loaded, so
-this is optional. The matrix driver's README describes this hardware limit.
+The display falls back to software pulse timing whenever the Pi's sound module
+is loaded. Onboard audio makes no difference on an unmodified Bonnet, which
+always uses software pulses. It must be off for hardware pulses;
+`display-tuning.sh hardware-pulse` does that. See
+[Fixing flicker](#fixing-flicker-random-rows-or-pixels-flashing).
 
 ## What the display shows
 
