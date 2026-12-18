@@ -51,6 +51,9 @@ the location and time zone in settings for your own desk.**
 
 ## Hardware
 
+For case designs, see the [enclosure measurements](docs/ENCLOSURE_MEASUREMENTS.md)
+for the 64×32 P3 panel, six mounting inserts, Pi 3 B, Bonnet and power leads.
+
 Flight cards use larger, bundled Air Canada, WestJet, United, Delta, American,
 Flair and AirSprint artwork on the native 64×32 canvas. Airline badges also appear
 in both nearby-plane lists and the flight lookup identity. Nearby and followed flights share the same logo assets and
