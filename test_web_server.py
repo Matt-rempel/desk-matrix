@@ -39,6 +39,7 @@ class ServerTestCase(unittest.TestCase):
             patch.object(web_server, "LIBRARY_PATH", self.library_path),
             patch.object(web_server, "DATA_PATH", self.data_path),
             patch.object(web_server, "STATUS_PATH", root / "status.json"),
+            patch.object(web_server, "FLICKER_LIVE_ROOT", root),
             patch.object(web_server, "TOKEN_PATH", root / "web-token"),
             patch.object(web_server, "PUBLIC_HOST_PATH", root / "public-host"),
             patch.object(web_server, "UPDATE_INSTALLED_PATH", self.update_root / "installed.sha"),

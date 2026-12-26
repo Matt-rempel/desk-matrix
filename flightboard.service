@@ -7,12 +7,16 @@ After=network-online.target
 Type=simple
 WorkingDirectory=/opt/flightboard
 Environment=FLIGHTBOARD_STATE_DIR=/var/lib/flightboard
+Environment=FLIGHTBOARD_RUNTIME_DIR=/run/flightboard
+# Live status stays in memory. The display starts as root and then becomes the
+# flightboard user, so RuntimeDirectory= would give this folder the wrong owner.
+ExecStartPre=+/usr/bin/install -d -o flightboard -g flightboard -m 0700 /run/flightboard
 ExecStart=/opt/flightboard/.venv/bin/python /opt/flightboard/flightboard.py
 Restart=on-failure
 RestartSec=10
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/var/lib/flightboard
+ReadWritePaths=/var/lib/flightboard -/run/flightboard
 StandardOutput=journal
 StandardError=journal
 

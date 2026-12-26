@@ -56,7 +56,8 @@ def _owner(fd):
         except KeyError: pass
 
 
-def write_json(path, value):
+def write_json(path, value, sync=True):
+    """Replace a JSON file; sync=False skips waiting for the disk (live status)."""
     path=Path(path)
     with tempfile.NamedTemporaryFile('w',dir=path.parent,prefix='.flicker-',delete=False) as f:
         name=f.name
@@ -65,7 +66,7 @@ def write_json(path, value):
             _owner(f.fileno())
             json.dump(value,f,separators=(',',':'),allow_nan=False)
             f.flush()
-            os.fsync(f.fileno())
+            if sync: os.fsync(f.fileno())
             os.replace(name,path)
         finally:
             if os.path.exists(name): os.unlink(name)
@@ -106,10 +107,10 @@ def driver_settings(baseline, trial):
 
 
 class Store:
-    def __init__(self, root):
+    def __init__(self, root, live_root=None):
         self.root=Path(root)
         self.path=self.root/'flicker.json'
-        self.live_path=self.root/'flicker-live.json'
+        self.live_path=Path(live_root or root)/'flicker-live.json'
 
     def load(self):
         try: stamp=self.path.stat().st_mtime_ns

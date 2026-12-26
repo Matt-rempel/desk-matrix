@@ -29,7 +29,7 @@ import library
 import render
 import flicker
 from flight_lookup import normalize_flight, requested_flight, nearby_requested
-from settings import DEFAULT_PATH, STATE_DIR, Settings, effective_brightness, load_settings
+from settings import DEFAULT_PATH, RUNTIME_DIR, STATE_DIR, Settings, effective_brightness, load_settings
 
 SOURCE = "https://opendata.adsb.fi"
 METADATA_SOURCE = "https://api.adsbdb.com/v0"
@@ -694,15 +694,17 @@ def paint_frame(canvas, pixels, scale=2):
 
 
 def run(matrix, args, *, stop_after: int | None = None, stop_event: threading.Event | None = None,
-        state_dir: Path | None = None, providers=None, aircraft=None,
+        state_dir: Path | None = None, runtime_dir: Path | None = None, providers=None, aircraft=None,
         monotonic=time.monotonic, sleep=time.sleep) -> int:
     """Drive `matrix` (an RGBMatrix or a fake with the same methods) until stopped.
 
-    `stop_after` ends the loop after that many frames (tests).
+    `stop_after` ends the loop after that many frames (tests). Live status goes to
+    `runtime_dir`, which defaults to an explicit `state_dir` or else RUNTIME_DIR.
     """
     from player import Player
     from providers import Providers
 
+    runtime_dir = Path(runtime_dir or state_dir or RUNTIME_DIR)
     state_dir = Path(state_dir or STATE_DIR)
     settings = configured(args)
     lib_path = library_path(args)
@@ -727,7 +729,7 @@ def run(matrix, args, *, stop_after: int | None = None, stop_event: threading.Ev
     checking_nearby = False
     next_data = monotonic() + DATA_S
     frames = 0
-    debug_store = flicker.Store(state_dir)
+    debug_store = flicker.Store(state_dir, runtime_dir)
     debug_renderer = flicker.TrialRenderer()
     measurements = flicker.Measurements()
     cached_data = flicker.read_json(state_dir / "data.json", {})
@@ -847,7 +849,7 @@ def run(matrix, args, *, stop_after: int | None = None, stop_event: threading.Ev
                     status = build_status(settings, info, pixels, data)
                     if trial:
                         status.update(mode="flicker", flicker={"run_id": trial["run_id"], "profile_id": trial["profile_id"]})
-                    _write_status(status, state_dir / "status.json")
+                    _write_status(status, runtime_dir / "status.json")
                     rows = measurements.report()
                     flicker.write_json(debug_store.live_path, {
                         "updated_at": time.time(), "trial": observed,
@@ -858,7 +860,7 @@ def run(matrix, args, *, stop_after: int | None = None, stop_event: threading.Ev
                         "health": data.get("health", {}),
                         "render_error": render_error,
                         "brightness": brightness, "screen_name": info.get("screen_name"),
-                        "app_fps_limit": trial["profile"]["fps"] if trial else 20})
+                        "app_fps_limit": trial["profile"]["fps"] if trial else 20}, sync=False)
                 except OSError as exc:
                     _log(f"status error: {exc}")
             if now >= next_data:

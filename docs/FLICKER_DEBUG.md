@@ -117,7 +117,8 @@ The paired same-origin endpoints are `GET /api/flicker` and `POST /api/flicker`.
 POST accepts a validated `start`, `stop`, or `note` action. There is no arbitrary
 command, path, GPIO mapping, or privileged-service-control endpoint.
 
-Trial files live under `/var/lib/flightboard`:
+Trial files live under `/var/lib/flightboard`, except `flicker-live.json`, which is
+kept in memory under `/run/flightboard` so that saving it never delays the display:
 
 | File | Purpose |
 | --- | --- |
