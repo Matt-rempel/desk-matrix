@@ -285,8 +285,9 @@ within N minutes (once per hour), ISS overhead (once per pass). `info` =
 (existing tests keep passing), wraps them in an aircraft provider that
 fills `snapshot["aircraft"]` when `aircraft:*` is needed, reloads
 `settings.json`/`library.json` on mtime change, renders ~20 fps, writes
-`status.json` (with `frame`) every 2 s and `data.json` (the snapshot)
-every 30 s, and applies `effective_brightness`. `--once` keeps working.
+`status.json` (with `frame`) every 2 s to `/run/flightboard` (memory) and
+`data.json` (the snapshot) every 30 s to `/var/lib/flightboard`, and applies
+`effective_brightness`. `--once` keeps working.
 
 ## Contract 8 — frontend (web/)
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -313,6 +314,20 @@ class CalendarTests(ProviderTestCase):
         self.assertEqual(cal["updated_at"], "2026-10-09T16:24:00Z")
         self.clock.advance(6 * 3600)  # event started; nothing else this week
         self.assertIsNone(p.snapshot()["calendar"]["next"])
+
+    def test_snapshot_shares_calendar_events_without_exposing_them(self):
+        p = self.make()
+        with patch_fetch(text=ICS):
+            p.update({"calendar"}, [])
+        events = p._sources["calendar"].data["events"]
+        before = copy.deepcopy(events)
+        with mock.patch("providers.copy.deepcopy", wraps=copy.deepcopy) as deepcopy:
+            first = p.snapshot()["calendar"]
+        self.assertFalse(any(call.args[0] is p._sources["calendar"].data for call in deepcopy.call_args_list))
+        self.assertEqual(set(first), {"next", "updated_at"})
+        first["next"]["title"] = "Changed by a caller"
+        self.assertNotEqual(p.snapshot()["calendar"]["next"]["title"], "Changed by a caller")
+        self.assertEqual(events, before)
 
     def test_calendar_needs_url(self):
         p = self.make(FakeSettings(calendar_ics_url=""))

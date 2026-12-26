@@ -9,6 +9,7 @@ User=flightboard
 Group=flightboard
 WorkingDirectory=/opt/flightboard
 Environment=FLIGHTBOARD_STATE_DIR=/var/lib/flightboard
+Environment=FLIGHTBOARD_RUNTIME_DIR=/run/flightboard
 Environment=FLIGHTBOARD_BIND_HOST=127.0.0.1
 ExecStart=/usr/bin/python3 /opt/flightboard/web_server.py
 Restart=on-failure

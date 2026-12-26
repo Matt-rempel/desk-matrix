@@ -54,6 +54,18 @@ class FlickerRuntimeTest(unittest.TestCase):
         self.assertEqual(status['mode'],'flicker')
         self.assertEqual(status['screen_id'],'play-fire')
 
+    def test_live_status_uses_the_runtime_directory_without_waiting_for_the_disk(self):
+        runtime=self.root/'run';runtime.mkdir()
+        with patch.object(flicker.os,'fsync') as fsync:
+            app.run(self.matrix,self.args,stop_after=100,state_dir=self.root,runtime_dir=runtime,
+                providers=self.providers,aircraft=self.aircraft,monotonic=fixtures.Ticker(.05),sleep=lambda s:None)
+        fsync.assert_not_called()
+        self.assertEqual(json.loads((runtime/'status.json').read_text())['screen_id'],'play-fire')
+        self.assertFalse((self.root/'status.json').exists())
+        self.assertFalse((self.root/'flicker-live.json').exists())
+        live=flicker.Store(self.root,runtime).status()['live']
+        self.assertEqual(live['screen_name'],'Ember')
+
     def test_quiet_profile_stops_new_provider_work_but_keeps_rendering(self):
         self.plan('quiet');self.run_loop()
         self.assertEqual(self.providers.updates,[])

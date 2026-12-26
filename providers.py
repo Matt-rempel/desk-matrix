@@ -957,7 +957,9 @@ class Providers:
         now_dt = datetime.fromtimestamp(now, timezone.utc)
         with self._lock:
             lat, lon, tz = self._location()
-            sources = {k: (copy.deepcopy(s.data), s.fetched_at, s.error)
+            # A calendar can hold thousands of events. Fetches replace that list
+            # and never edit it, so share it instead of copying it every second.
+            sources = {k: (s.data if k == "calendar" else copy.deepcopy(s.data), s.fetched_at, s.error)
                        for k, s in self._sources.items() if s.data is not None or s.error}
             needs = set(self._needs)
             mono = self._mono()

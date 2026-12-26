@@ -27,13 +27,14 @@ import stocks
 from flight_lookup import normalize_flight, request_flight, request_nearby
 from player import apply_motion
 from library import LIBRARY_PATH, apply_action, load_library, save_library, validate_art, validate_screen
-from settings import (DEFAULT_PATH, LEGACY_FIELDS, STATE_DIR, load_settings, save_settings,
+from settings import (DEFAULT_PATH, LEGACY_FIELDS, RUNTIME_DIR, STATE_DIR, load_settings, save_settings,
                       validate_settings)
 
 HERE = Path(__file__).parent
 WEB_DIR = HERE / "web"
-STATUS_PATH = STATE_DIR / "status.json"
+STATUS_PATH = RUNTIME_DIR / "status.json"
 FLICKER_ROOT = STATE_DIR
+FLICKER_LIVE_ROOT = RUNTIME_DIR
 DATA_PATH = STATE_DIR / "data.json"
 TOKEN_PATH = STATE_DIR / "web-token"
 PUBLIC_HOST_PATH = STATE_DIR / "public-host"
@@ -272,7 +273,7 @@ def nearby_results(status: dict | None = None) -> dict:
 def check_nearby(body) -> dict:
     if body != {}:
         raise ValueError("Send an empty object to refresh nearby planes")
-    request_nearby(STATUS_PATH.parent)
+    request_nearby(DATA_PATH.parent)
     return nearby_results()
 
 
@@ -280,7 +281,7 @@ def check_flight(body) -> dict:
     if not isinstance(body, dict) or set(body) != {"callsign"}:
         raise ValueError("Send only a flight number or callsign")
     callsign = normalize_flight(body["callsign"])
-    request_flight(STATUS_PATH.parent, callsign)
+    request_flight(DATA_PATH.parent, callsign)
     result = flight_results().get(callsign) or {"state": "checking", "resolved": callsign}
     return {"callsign": callsign, **result}
 
@@ -471,7 +472,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/music":
             self._json(200, music.Store(DEFAULT_PATH.parent).status())
         elif path == "/api/flicker":
-            self._json(200, flicker.Store(FLICKER_ROOT).status())
+            self._json(200, flicker.Store(FLICKER_ROOT, FLICKER_LIVE_ROOT).status())
         else:
             self._json(404, {"error": "Not found"})
 
@@ -524,7 +525,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, self._music_action(data))
                 return
             if path == "/api/flicker":
-                self._json(200, flicker.Store(FLICKER_ROOT).action(data, self._library()))
+                self._json(200, flicker.Store(FLICKER_ROOT, FLICKER_LIVE_ROOT).action(data, self._library()))
                 return
             if path == "/api/nearby":
                 self._json(200, check_nearby(data))

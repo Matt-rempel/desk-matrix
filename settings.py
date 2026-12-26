@@ -15,6 +15,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from screens import validate_library
 
 STATE_DIR = Path(os.environ.get("FLIGHTBOARD_STATE_DIR", Path(__file__).parent))
+# Live status rewritten every two seconds. The services point this at /run
+# (memory), so the display never waits for the SD card to save it.
+RUNTIME_DIR = Path(os.environ.get("FLIGHTBOARD_RUNTIME_DIR", STATE_DIR))
 DEFAULT_PATH = STATE_DIR / "settings.json"
 CALGARY_TIME = ZoneInfo("America/Edmonton")
 # Fields kept only so library.py can migrate older installs; the lineup in
