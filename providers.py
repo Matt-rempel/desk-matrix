@@ -518,18 +518,28 @@ def _occurrences(event: dict, window_start: datetime, window_end: datetime):
     else:
         days = None
         anchor = first
-    k = 0
-    if rule["count"] is None:  # skip ahead; COUNT needs every occurrence counted
-        k = max(0, (window_start.date() - anchor).days // step - 1)
-    seen = 0
-    for _ in range(100000):
+
+    def matching(k: int) -> list[date]:
         base = anchor + timedelta(days=step * k)
-        candidates = [base + timedelta(days=d) for d in days] if days is not None else [base]
-        for day in candidates:
-            if day < first:
-                continue
-            if rule["freq"] == "DAILY" and rule["byday"] and day.weekday() not in rule["byday"]:
-                continue
+        if days is not None:
+            return [day for day in (base + timedelta(days=d) for d in days) if day >= first]
+        return [base] if not rule["byday"] or base.weekday() in rule["byday"] else []
+
+    # A calendar is outside input: jump to the window instead of walking there, so an
+    # old or odd rule costs no more than a normal one. Local dates are within a day of
+    # window_start's, and the extra period covers that.
+    k = max(0, (window_start.date() - anchor).days // step - 1)
+    seen = 0
+    if rule["count"] is not None and k:
+        # COUNT includes the skipped occurrences. After the first period (which may
+        # start mid-week), weekdays repeat every seven periods.
+        blocks, rest = divmod(k - 1, 7)
+        seen = len(matching(0)) + sum(len(matching(i)) for i in range(1, 1 + rest))
+        if blocks:
+            seen += blocks * sum(len(matching(i)) for i in range(1, 8))
+    last_day = window_end.date() + timedelta(days=1)
+    while anchor + timedelta(days=step * k) <= last_day:
+        for day in matching(k):
             occurrence = datetime.combine(day, clock, tz)
             if rule["until"] is not None and occurrence > rule["until"]:
                 return
@@ -551,7 +561,10 @@ def next_event(events: list[dict], now: datetime, days: int = 7) -> dict | None:
         rule = event.get("rrule")
         if isinstance(rule, dict):
             starts = (o for o in _occurrences(event, now, end) if o >= now)
-            start = next(starts, None)
+            try:
+                start = next(starts, None)
+            except (OverflowError, ValueError):  # e.g. an interval past the year 9999
+                start = None
         else:
             start = event["start"]
             if not now <= start <= end:

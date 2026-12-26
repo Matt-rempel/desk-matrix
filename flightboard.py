@@ -35,6 +35,15 @@ SOURCE = "https://opendata.adsb.fi"
 METADATA_SOURCE = "https://api.adsbdb.com/v0"
 ADSB_LOCK = threading.Lock()
 ADSB_NEXT_REQUEST = 0.0
+MAX_POSITIONS_BYTES = 4 * 1024 * 1024  # a 250 NM radius over a busy region
+MAX_METADATA_BYTES = 1024 * 1024
+
+
+def _load_limited(response, limit: int):
+    body = response.read(limit + 1)
+    if len(body) > limit:
+        raise ValueError("response too large")
+    return json.loads(body)
 
 
 def _adsb_json(request):
@@ -46,7 +55,7 @@ def _adsb_json(request):
             time.sleep(wait)
         ADSB_NEXT_REQUEST = time.monotonic() + 1.1
         with urllib.request.urlopen(request, timeout=12) as response:
-            return json.load(response)
+            return _load_limited(response, MAX_POSITIONS_BYTES)
 DEFAULT_LAT = 51.08083  # Canada Olympic Park / WinSport, approximate venue center
 DEFAULT_LON = -114.21714
 # The 5x7 font now lives in render.py; these names stay for older callers and tests.
@@ -154,7 +163,7 @@ def fetch_tracked_aircraft(callsign: str, lat: float, lon: float) -> tuple[Aircr
     request = urllib.request.Request(url, headers={"User-Agent": "Flightboard/0.3 personal"})
     try:
         with urllib.request.urlopen(request, timeout=8) as response:
-            payload = json.load(response)
+            payload = _load_limited(response, MAX_METADATA_BYTES)
             route = (payload.get("response") or {}) if isinstance(payload, dict) else {}
             route = (route.get("flightroute") or {}) if isinstance(route, dict) else {}
     except urllib.error.HTTPError as exc:
@@ -237,7 +246,7 @@ def lookup_metadata(aircraft: Aircraft) -> Metadata | None:
     request = urllib.request.Request(url, headers={"User-Agent": "YYC-flightboard/0.2 personal"})
     try:
         with urllib.request.urlopen(request, timeout=8) as response:
-            return parse_metadata(json.load(response))
+            return parse_metadata(_load_limited(response, MAX_METADATA_BYTES))
     except urllib.error.HTTPError as exc:
         if exc.code == 404 and re.fullmatch(r"[A-Z]{3}[0-9]{1,4}[A-Z]?", aircraft.callsign):
             # The route may be known even when the aircraft hex is not.
@@ -246,7 +255,7 @@ def lookup_metadata(aircraft: Aircraft) -> Metadata | None:
                                                    headers={"User-Agent": "YYC-flightboard/0.2 personal"})
             try:
                 with urllib.request.urlopen(route_request, timeout=8) as response:
-                    return parse_metadata(json.load(response))
+                    return parse_metadata(_load_limited(response, MAX_METADATA_BYTES))
             except urllib.error.HTTPError as route_exc:
                 if route_exc.code == 404:
                     return None
@@ -800,7 +809,11 @@ def run(matrix, args, *, stop_after: int | None = None, stop_event: threading.Ev
                 aircraft.update(needs)
             if now >= next_snapshot:
                 next_snapshot = now + SNAPSHOT_S
-                updated_snapshot = providers.snapshot()
+                try:
+                    updated_snapshot = providers.snapshot()
+                except Exception as exc:  # noqa: BLE001 - outside data must not stop the panel
+                    _log(f"snapshot error: {exc}")
+                    updated_snapshot = snapshot
                 if _nhl_revision(updated_snapshot) != _nhl_revision(snapshot):
                     next_data = now
                 snapshot = updated_snapshot

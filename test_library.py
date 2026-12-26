@@ -289,6 +289,14 @@ class ValidationTests(unittest.TestCase):
         self.assertIn("time-big", ids)
 
 
+class HugeNumberTests(unittest.TestCase):
+    def test_numbers_outside_float_range_are_value_errors(self):
+        for value in (float("inf"), float("nan"), 10 ** 400):
+            for check in (lib_mod._int, lib_mod._number):
+                with self.subTest(value=str(value)[:8], check=check.__name__), self.assertRaises(ValueError):
+                    check(value, 0, 10, "Value")
+
+
 class ActionTests(unittest.TestCase):
     def setUp(self):
         self.lib = default_library()

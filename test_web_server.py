@@ -4,6 +4,7 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import tempfile
 from threading import Thread
@@ -531,6 +532,38 @@ class SettingsApiTests(ServerTestCase):
             progress = self.get_json("/api/update")
             self.assertEqual((progress["state"], progress["current"]), ("success", "b" * 40))
             run.assert_not_called()
+
+    def test_malformed_values_get_an_error_response(self):
+        self.assertStatus(401, self.get, "/api/settings", key="\xe9" * 64)
+        self.assertStatus(400, self.post, "/api/settings", None, raw=b"[" * 60000)
+        self.assertStatus(400, self.post, "/api/library", None,
+                          raw=b'{"action":"show_now","screen_id":"time-classic","seconds":1e999}')
+
+    def test_trickling_client_is_disconnected_and_frees_its_slot(self):
+        with patch.object(web_server, "REQUEST_READ_S", 0.4):
+            clients = [socket.create_connection(("127.0.0.1", self.server.server_port)) for _ in range(8)]
+            for client in clients:
+                self.addCleanup(client.close)
+                client.sendall(b"GET / HTTP/1.1\r\n")
+            stop = time.monotonic() + 0.8
+            while time.monotonic() < stop:
+                for client in clients:
+                    try:
+                        client.sendall(b"X: y\r\n")
+                    except OSError:
+                        pass
+                time.sleep(0.1)
+        self.assertEqual(self.get("/", key=None)[0], 200)
+
+    def test_truncated_body_is_rejected(self):
+        with socket.create_connection(("127.0.0.1", self.server.server_port)) as client:
+            client.sendall((f"POST /api/display HTTP/1.1\r\nHost: x\r\nOrigin: {self.base}\r\n"
+                            f"X-Flightboard-Key: {KEY}\r\nContent-Type: application/json\r\n"
+                            "Content-Length: 99\r\n\r\n").replace("Host: x", f"Host: {self.base[7:]}").encode()
+                           + b'{"display_enabled":false}')
+            client.shutdown(socket.SHUT_WR)
+            with client.makefile("rb") as response:
+                self.assertIn(b" 400 ", response.read())
 
 
 if __name__ == "__main__":
