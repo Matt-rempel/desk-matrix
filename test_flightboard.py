@@ -415,6 +415,18 @@ class RunLoopTests(unittest.TestCase):
         return {"lineup": {"always": [{"screen_id": screen_id, "seconds": 10}], "moments": [],
                            "transition": "cut", "interrupts": {}}, "pinned": None, **extra}
 
+    def test_failed_snapshot_does_not_stop_the_panel(self):
+        self.libraries = [self.lineup("time-classic")]
+        providers = FakeProviders()
+        with patch.object(providers, "snapshot", side_effect=OverflowError("date value out of range")):
+            self.assertGreaterEqual(self.run_loop(5, providers=providers).swaps, 1)
+
+    def test_oversized_flight_responses_are_refused(self):
+        limit = app.MAX_METADATA_BYTES
+        with self.assertRaisesRegex(ValueError, "too large"):
+            app._load_limited(io.BytesIO(b" " * (limit + 1)), limit)
+        self.assertEqual(app._load_limited(io.BytesIO(b'{"ac": []}'), limit), {"ac": []})
+
     def test_loop_pushes_changed_frames_and_writes_status_and_data(self):
         save_settings(validate_settings({"brightness": 40}), self.settings_path)
         self.libraries = [self.lineup("time-classic")]

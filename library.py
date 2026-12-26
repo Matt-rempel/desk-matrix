@@ -98,16 +98,21 @@ def _object(value, what: str, required=(), optional=()) -> dict:
     return value
 
 
+def _finite(value) -> bool:
+    # math.isfinite() itself overflows on an integer too large for a float.
+    return isinstance(value, int) or math.isfinite(value)
+
+
 def _int(value, low: int, high: int, what: str) -> int:
     _check(not isinstance(value, bool) and isinstance(value, (int, float))
-           and value == value and int(value) == value, f"{what} must be a whole number")
+           and _finite(value) and int(value) == value, f"{what} must be a whole number")
     _check(low <= value <= high, f"{what} must be between {low} and {high}")
     return int(value)
 
 
 def _number(value, low: float, high: float, what: str) -> float:
     _check(not isinstance(value, bool) and isinstance(value, (int, float))
-           and math.isfinite(value), f"{what} must be a number")
+           and _finite(value), f"{what} must be a number")
     _check(low <= value <= high, f"{what} must be between {low:g} and {high:g}")
     return value
 

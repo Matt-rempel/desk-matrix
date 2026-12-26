@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import socket
 import subprocess
 import tempfile
 import threading
@@ -48,6 +49,7 @@ UPDATE_CHECK_LOCK = threading.Lock()
 UPDATE_SHA_RE = re.compile(r"[0-9a-f]{40}\Z")
 _update_cache: dict = {"at": 0.0, "current": "", "data": None}
 MAX_BODY = 64 * 1024
+REQUEST_READ_S = 15  # whole request; the socket timeout only limits each read
 MAX_PREVIEW_SCREENS = 40
 MAX_PREVIEW_ART = 8
 DATA_MAX_AGE_S = 30 * 60
@@ -381,6 +383,29 @@ class BoundedHTTPServer(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def setup(self):
+        super().setup()
+        self._expired = False
+        self._read_timer = threading.Timer(REQUEST_READ_S, self._expire)
+        self._read_timer.daemon = True
+        self._read_timer.start()
+
+    def finish(self):
+        self._read_timer.cancel()
+        super().finish()
+
+    def _expire(self):
+        # A client that trickles bytes would otherwise hold one of the few slots.
+        self._expired = True
+        try:
+            self.connection.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+    def parse_request(self):
+        # Headers cut off by the deadline must not be handled as a complete request.
+        return super().parse_request() and not self._expired
+
     def _authorized(self) -> bool:
         try:
             expected = TOKEN_PATH.read_text().strip()
@@ -388,7 +413,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(503, {"error": "Pairing key is not configured"})
             return False
         supplied = self.headers.get("X-Flightboard-Key", "")
-        if len(supplied) != 64 or not secrets.compare_digest(supplied, expected):
+        if len(supplied) != 64 or not secrets.compare_digest(supplied.encode(), expected.encode()):
             self._json(401, {"error": "Enter the pairing key shown during installation"})
             return False
         return True
@@ -440,6 +465,7 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     def do_GET(self):
+        self._read_timer.cancel()
         path = urlsplit(self.path).path
         if not path.startswith("/api/"):
             if not self._static(path):
@@ -519,7 +545,13 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if length <= 0:
                 raise ValueError("Request is empty")
-            data = json.loads(self.rfile.read(length))
+            body = self.rfile.read(length)
+            self._read_timer.cancel()
+            if self._expired:
+                return
+            if len(body) < length:
+                raise ValueError("Request is incomplete")
+            data = json.loads(body)
             if path == "/api/music":
                 self._json(200, self._music_action(data))
                 return
@@ -568,6 +600,9 @@ class Handler(BaseHTTPRequestHandler):
                                                       "display_enabled": current.display_enabled})
                     save_settings(settings, DEFAULT_PATH)
                     result = settings.to_dict()
+        except (RecursionError, OverflowError):
+            self._json(400, {"error": "Request contains an invalid value"})
+            return
         except (ValueError, TypeError, json.JSONDecodeError) as exc:
             self._json(400, {"error": str(exc)})
             return
