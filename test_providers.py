@@ -289,6 +289,20 @@ class CalendarTests(ProviderTestCase):
         # Monday Oct 12 is excluded, so Thursday Oct 15 is next.
         self.assertEqual(nxt["start"], providers.iso_utc(datetime(2026, 10, 15, 9, 30, tzinfo=EDMONTON)))
 
+    def test_odd_repeat_rules_are_cheap_and_never_raise(self):
+        now = datetime.fromtimestamp(NOW, UTC)
+        good = "BEGIN:VEVENT\nDTSTART:20261010T120000Z\nSUMMARY:Good\nEND:VEVENT\n"
+        for start, rule in (("20260101T090000Z", "FREQ=DAILY;INTERVAL=999999999"),
+                            ("20260101T090000Z", "FREQ=WEEKLY;INTERVAL=99999999999999999999"),
+                            ("99991230T090000Z", "FREQ=DAILY"),
+                            ("00010101T090000Z", "FREQ=DAILY;COUNT=99999999;INTERVAL=7;BYDAY=TU"),
+                            ("20260928T090000Z", "FREQ=DAILY;INTERVAL=7;BYDAY=TU")):
+            bad = f"BEGIN:VEVENT\nDTSTART:{start}\nRRULE:{rule}\nSUMMARY:Bad\nEND:VEVENT\n"
+            with self.subTest(rule=rule, start=start), \
+                    mock.patch.object(providers, "timedelta", wraps=timedelta) as steps:
+                self.assertEqual(providers.next_event(providers.parse_ics(bad + good, UTC), now)["title"], "Good")
+                self.assertLess(steps.call_count, 200)
+
     def test_rrule_interval_count_until(self):
         now = datetime.fromtimestamp(NOW, UTC)
         def nxt(rule, start="20260928T120000Z"):
@@ -298,6 +312,9 @@ class CalendarTests(ProviderTestCase):
         self.assertEqual(nxt("FREQ=DAILY;INTERVAL=3")["start"], "2026-10-10T12:00:00Z")
         self.assertEqual(nxt("FREQ=WEEKLY;INTERVAL=2")["start"], "2026-10-12T12:00:00Z")
         self.assertIsNone(nxt("FREQ=DAILY;COUNT=5"))
+        # Mondays and Thursdays from Sep 28: the fifth is Oct 12, the fourth Oct 8.
+        self.assertEqual(nxt("FREQ=WEEKLY;BYDAY=MO,TH;COUNT=6")["start"], "2026-10-12T12:00:00Z")
+        self.assertIsNone(nxt("FREQ=WEEKLY;BYDAY=MO,TH;COUNT=4"))
         self.assertEqual(nxt("FREQ=DAILY;COUNT=13")["start"], "2026-10-10T12:00:00Z")
         self.assertIsNone(nxt("FREQ=DAILY;UNTIL=20261009T000000Z"))
         self.assertEqual(nxt("FREQ=DAILY;UNTIL=20261010")["start"], "2026-10-10T12:00:00Z")
