@@ -70,6 +70,24 @@ for file in $WEB_REQUIRED; do
   fi
 done
 
+# The service account owns $STATE_DIR, so it could put a link there. Work on files
+# inside it as that account: root would follow a link to any file on the Pi.
+as_service() {
+  sudo -u flightboard "$@"
+}
+# Replace $STATE_DIR/$1 (mode $2) with stdin. The rename replaces a link, not its target.
+write_state_file() {
+  as_service sh -c '
+    set -eu
+    staged=$(mktemp "$1/.install-XXXXXX")
+    trap '\''rm -f "$staged"'\'' EXIT
+    cat >"$staged"
+    [ -s "$staged" ]
+    chmod "$3" "$staged"
+    mv -fT "$staged" "$1/$2"
+  ' sh "$STATE_DIR" "$1" "$2"
+}
+
 sudo -v
 printf '\nInstalling Raspberry Pi build packages…\n'
 sudo apt-get update
@@ -190,15 +208,16 @@ for file in $OBSOLETE_FILES; do
 done
 sudo chown -hR root:root "$CODE_DIR"
 sudo chmod -R go-w "$CODE_DIR"
-printf '%s\n' "$dns_name" | sudo tee "$STATE_DIR/public-host" >/dev/null
-sudo chown root:root "$STATE_DIR/public-host"
-sudo chmod 0644 "$STATE_DIR/public-host"
-if [ ! -f "$STATE_DIR/web-token" ]; then
-  token=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
-  printf '%s\n' "$token" | sudo tee "$STATE_DIR/web-token" >/dev/null
+printf '%s\n' "$dns_name" | write_state_file public-host 0644
+# -h: change a link itself, never the file it points to.
+if sudo test -e "$STATE_DIR/web-token"; then
+  sudo chown -h flightboard:flightboard "$STATE_DIR/web-token"
 fi
-sudo chown flightboard:flightboard "$STATE_DIR/web-token"
-sudo chmod 0600 "$STATE_DIR/web-token"
+if as_service test -f "$STATE_DIR/web-token" && ! as_service test -L "$STATE_DIR/web-token"; then
+  as_service chmod 0600 "$STATE_DIR/web-token"
+else
+  python3 -c 'import secrets; print(secrets.token_hex(32))' | write_state_file web-token 0600
+fi
 sudo -u flightboard test ! -w "$CODE_DIR/flightboard.py"
 sudo -u flightboard test -w "$STATE_DIR"
 sudo -u flightboard env FLIGHTBOARD_STATE_DIR="$STATE_DIR" \
@@ -246,7 +265,7 @@ sudo systemctl enable --now desk-matrix-update-apply.path
 
 printf '\nDesk Matrix is running. Settings: https://%s/\n' "$dns_name"
 if [ "$SHOW_PAIRING" -eq 1 ]; then
-  token=$(sudo cat "$STATE_DIR/web-token")
+  token=$(as_service cat "$STATE_DIR/web-token")
   printf 'Private pairing link (keep it out of screenshots and chat):\nhttps://%s/#%s\n' "$dns_name" "$token"
 else
   printf 'Pairing link hidden. Retrieve the key on the Pi with sudo cat %s/web-token.\n' "$STATE_DIR"
